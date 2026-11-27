@@ -109,5 +109,4 @@ pub const FORMAT_FULL_DEPTH_ELLIPSIS_LENGTH: usize = 3;
 pub const IO_WRITER_MIN_BUFFER_SIZE: usize = 64;
 // Default [`write::IoWriter`] buffer size, intended to minimize I/O operations while logging.
 // Matches the default for [`std::io::BufWriter`].
-// TODO: use this field
 pub const IO_WRITER_DEFAULT_BUFFER_SIZE: usize = 8192;

@@ -4,6 +4,7 @@ use std::io;
 use std::sync::LazyLock;
 
 use crate::constant::ENV_VAR_COLORTERM;
+use crate::write::IoWriter;
 
 pub enum Color {
 	Default,
@@ -116,15 +117,17 @@ impl Color {
 		}
 	}
 
-	pub fn write<T: io::Write>(&self, out: &mut T) -> io::Result<()> {
-		write!(out, "{}", self.to_escape_str())
+	#[inline]
+	pub fn write(&self, out: &mut IoWriter) -> io::Result<()> {
+		out.str(self.to_escape_str())
 	}
 
-	pub fn write_bg<T: io::Write>(&self, out: &mut T) -> io::Result<()> {
-		write!(out, "{}", self.to_escape_str())
+	#[inline]
+	pub fn write_bg(&self, out: &mut IoWriter) -> io::Result<()> {
+		out.str(self.to_bg_escape_str())
 	}
 
-	pub fn write_reset<T: io::Write>(out: &mut T) -> io::Result<()> {
+	pub fn write_reset(out: &mut IoWriter) -> io::Result<()> {
 		Self::Default.write(out)?;
 		Self::Default.write_bg(out)
 	}
