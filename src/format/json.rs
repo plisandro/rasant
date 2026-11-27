@@ -35,7 +35,13 @@ pub fn write_scalar<W: io::Write>(out: &mut W, update: &LogUpdate, s: &Scalar) -
 		Scalar::Uint(i) => write!(out, "{}", i),
 		Scalar::LongUint(u) => write!(out, "{}", u),
 		Scalar::Usize(s) => write!(out, "{}", s),
-		Scalar::Float(f) => write!(out, "{0:e}", f),
+		Scalar::Float(f) => {
+			if f.is_infinite() || f.is_nan() {
+				write!(out, "null")
+			} else {
+				write!(out, "{0:e}", f)
+			}
+		}
 	}?;
 
 	Ok(())
@@ -127,6 +133,9 @@ mod tests {
 			(Scalar::from(89801234567890123_usize), "89801234567890123"),
 			(Scalar::from(-1234.56789012345), "-1.23456789012345e3"),
 			(Scalar::from(5678901.2345), "5.6789012345e6"),
+			(Scalar::from(f64::INFINITY), "null"),
+			(Scalar::from(f64::NEG_INFINITY), "null"),
+			(Scalar::from(f64::NAN), "null"),
 		] {
 			let (s, want): (Scalar, &str) = tc;
 			let mut out = Vec::new();
