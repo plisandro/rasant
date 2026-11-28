@@ -1,10 +1,11 @@
 use std::any::Any;
 use std::io;
 use std::io::Write;
+use std::mem;
 #[cfg(test)]
 use std::str;
 
-use crate::constant::{DEFAULT_CAPACITY, IO_WRITER_MIN_BUFFER_SIZE};
+use crate::constant::{DEFAULT_CAPACITY, IO_WRITER_BUFFER_SIZE};
 
 const STR_B10_SINGLE_DIGIT: &[u8; 10] = b"0123456789";
 const STR_B10_DOUBLE_DIGIT: &[&[u8; 2]; 100] = &[
@@ -49,12 +50,17 @@ pub struct IoWriter {
 	out: Box<dyn IoWriterSink>,
 	buf: Box<[u8]>,
 	buf_idx: usize,
+	err: io::Result<()>,
 }
 
 /// [`IoWriter`] implement the [`io::Write`] interface for convenience.
+// TODO: remove me?
 impl io::Write for IoWriter {
+	// TODO: make me fallible.
 	fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-		self.bytes(bytes)?;
+		self.bytes(bytes);
+
+		// writes are infallible; errors are surfaced at flush time
 		Ok(bytes.len())
 	}
 
@@ -64,27 +70,44 @@ impl io::Write for IoWriter {
 }
 
 impl IoWriter {
-	/// Initializes a [`IoWriter`] with a given buffer capacity, with a minimum of [`IO_WRITER_MIN_BUFFER_SIZE`].
-	pub fn with_buffer_capacity<T: io::Write + Send + 'static>(out: T, buf_capacity: usize) -> Self {
-		let buf_capacity = buf_capacity.max(IO_WRITER_MIN_BUFFER_SIZE);
-
+	/// Initializes a [`IoWriter`] from a generic [`io::Write`].
+	pub fn new<T: io::Write + Send + 'static>(out: T) -> Self {
 		Self {
 			out: Box::new(out),
-			buf: vec![0_u8; buf_capacity].into_boxed_slice(),
+			buf: vec![0_u8; IO_WRITER_BUFFER_SIZE].into_boxed_slice(),
 			buf_idx: 0,
+			err: io::Result::Ok(()),
 		}
-	}
-
-	/// Initializes a [`IoWriter`] from a generic [`io::Write`], with minimum buffer capacity.
-	#[inline]
-	pub fn new<T: io::Write + Send + 'static>(out: T) -> Self {
-		Self::with_buffer_capacity(out, IO_WRITER_MIN_BUFFER_SIZE)
 	}
 
 	/// Initializes a [`IoWriter`] from a [`Vec<u8>`], to be later accessed via `into_*()`.
 	#[inline]
 	pub fn new_bytes() -> Self {
 		Self::new(Vec::<u8>::with_capacity(DEFAULT_CAPACITY))
+	}
+
+	/// Verifies whether the [`IoWriter`] is not in error state.
+	#[inline]
+	pub fn is_ok(&self) -> bool {
+		self.err.is_ok()
+	}
+
+	/// Verifies whether the [`IoWriter`] is in error state.
+	#[inline]
+	pub fn is_err(&self) -> bool {
+		self.err.is_err()
+	}
+
+	/// Returns the current error status for the [`IoWriter`].
+	#[inline]
+	pub fn status(&mut self) -> io::Result<()> {
+		if self.err.is_ok() {
+			return Ok(());
+		}
+
+		let mut err = Err(io::Error::other("poisoned IoWriter"));
+		mem::swap(&mut err, &mut self.err);
+		err
 	}
 
 	/// Consumes the writer and returns its contents as `Vec<u8>`, if possible.
@@ -109,19 +132,35 @@ impl IoWriter {
 		String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 	}
 
-	/// Flushes all buffer pending contents.
+	/// Writes buffer contents into the output sink, updating error state.
 	#[inline(always)]
-	pub fn flush_buffer(&mut self) -> io::Result<()> {
-		self.out.write_all(&self.buf[0..self.buf_idx])?;
+	fn write_buffer(&mut self) {
+		if self.err.is_err() {
+			self.buf_idx = 0;
+			return;
+		}
+
+		self.err = self.out.write_all(&self.buf[0..self.buf_idx]);
 		self.buf_idx = 0;
-		Ok(())
 	}
 
-	/// Flushes all pending writes on the output sink.
-	#[inline(always)]
+	/// Flushes all buffer pending contents.
+	pub fn flush_buffer(&mut self) -> io::Result<()> {
+		if self.err.is_err() {
+			return self.status();
+		}
+
+		self.write_buffer();
+		self.status()
+	}
+
+	/// Flushes all pending writes into the output sink.
 	pub fn flush(&mut self) -> io::Result<()> {
+		// flush_buffer() kindly does error checking for us
 		self.flush_buffer()?;
-		self.out.flush()
+
+		self.err = self.out.flush();
+		self.status()
 	}
 
 	/// Returns the remaining buffer capacity.
@@ -138,76 +177,77 @@ impl IoWriter {
 
 	/// Writes a single [`u8`] into the output.
 	#[inline]
-	pub fn u8(&mut self, c: u8) -> io::Result<()> {
+	pub fn u8(&mut self, c: u8) {
 		if self.buffer_full() {
-			self.flush_buffer()?
+			self.write_buffer();
 		}
 		self.buf[self.buf_idx] = c;
 		self.buf_idx += 1;
-
-		Ok(())
 	}
 
 	/// Writes repeated number of [`u8`]s into the output.
 	#[inline]
-	pub fn u8_repeated(&mut self, c: u8, count: usize) -> io::Result<()> {
+	pub fn u8_repeated(&mut self, c: u8, count: usize) {
 		let mut count = count;
 
 		while count > 0 {
 			if self.buffer_full() {
-				self.flush_buffer()?;
+				self.write_buffer();
 			}
 			let n = count.min(self.buffer_available());
 			self.buf[self.buf_idx..self.buf_idx + n].fill(c);
 			self.buf_idx += n;
 			count -= n;
 		}
-
-		Ok(())
 	}
 
 	/// Writes a space (` `) into the output.
 	#[inline(always)]
-	pub fn space(&mut self) -> io::Result<()> {
+	pub fn space(&mut self) {
 		self.u8(b' ')
 	}
 
 	/// Writes a `&[u8]` into the output.
 	#[inline]
-	pub fn bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-		let bytes_len = bytes.len();
-
-		if bytes_len <= self.buffer_available() {
-			self.buf[self.buf_idx..self.buf_idx + bytes_len].copy_from_slice(&bytes[0..bytes_len]);
-			self.buf_idx += bytes_len;
-			return Ok(());
+	pub fn bytes(&mut self, bytes: &[u8]) {
+		if self.is_err() {
+			return;
 		}
 
-		self.flush_buffer()?;
-		self.out.write_all(bytes)
+		let bytes_len = bytes.len();
+		if bytes_len <= self.buffer_available() {
+			self.buf[self.buf_idx..self.buf_idx + bytes_len].copy_from_slice(bytes);
+			self.buf_idx += bytes_len;
+			return;
+		}
+
+		// if the bytes slice overruns the buffer, just write it in a single operation.
+		// this turns out to be measurably faster than trying to sub-slice it.
+		self.write_buffer();
+		if self.is_ok() {
+			self.err = self.out.write_all(bytes);
+		}
 	}
 
 	/// Writes a [&str] into the output.
 	#[inline]
-	pub fn str(&mut self, s: &str) -> io::Result<()> {
+	pub fn str(&mut self, s: &str) {
 		self.bytes(s.as_bytes())
 	}
 
 	/// Writes a right-padded [&str] into the output.
 	#[inline]
-	pub fn str_right_padded(&mut self, s: &str, pad: u8, width: usize) -> io::Result<()> {
-		self.bytes(s.as_bytes())?;
+	pub fn str_right_padded(&mut self, s: &str, pad: u8, width: usize) {
+		self.bytes(s.as_bytes());
 
 		if width > s.len() {
-			self.u8_repeated(pad, width - s.len())?;
+			self.u8_repeated(pad, width - s.len())
 		}
-
-		Ok(())
 	}
 
 	/// Writes a [bool] as string (`true`/`false`) into the output..
 	#[inline]
-	pub fn bool(&mut self, b: &bool) -> io::Result<()> {
+	pub fn bool(&mut self, b: &bool) {
 		self.str(match *b {
 			true => "true",
 			false => "false",
@@ -228,10 +268,10 @@ impl IoWriter {
 
 	/// Writes a [u64] as a decimal string into the output.
 	#[inline]
-	pub fn dec_u64(&mut self, n: &u64) -> io::Result<()> {
+	pub fn dec_u64(&mut self, n: &u64) {
 		let digits = Self::u64_dec_digits(n);
 		if digits > self.buffer_available() {
-			self.flush_buffer()?
+			self.write_buffer()
 		}
 
 		match digits {
@@ -280,31 +320,29 @@ impl IoWriter {
 				self.buf_idx += digits;
 			}
 		}
-
-		Ok(())
 	}
 
 	/// Writes a [u64] as a decimal string into the output, with configurable padding.
 	#[inline]
-	pub fn dec_u64_padded(&mut self, n: &u64, pad_width: usize) -> io::Result<()> {
+	pub fn dec_u64_padded(&mut self, n: &u64, pad_width: usize) {
 		let digits = Self::u64_dec_digits(n);
 		if pad_width > digits {
-			self.u8_repeated(b'0', pad_width - digits)?;
+			self.u8_repeated(b'0', pad_width - digits);
 		}
-		self.dec_u64(n)
+		self.dec_u64(n);
 	}
 
 	/// Writes a [i64] as a decimal string into the output.
 	#[inline]
-	pub fn dec_i64(&mut self, n: &i64) -> io::Result<()> {
+	pub fn dec_i64(&mut self, n: &i64) {
 		if *n < 0 {
-			self.u8(b'-')?;
+			self.u8(b'-');
 		}
-		self.dec_u64(&n.unsigned_abs())
+		self.dec_u64(&n.unsigned_abs());
 	}
 
 	/// Writes a [u128] as a decimal string into the output.
-	pub fn dec_u128(&mut self, n: &u128) -> io::Result<()> {
+	pub fn dec_u128(&mut self, n: &u128) {
 		match u64::try_from(*n) {
 			Ok(n) => self.dec_u64(&n),
 			Err(_) => {
@@ -317,14 +355,14 @@ impl IoWriter {
 				let (high, mid) = (high / TEN_15, high % TEN_15);
 
 				if high != 0 {
-					self.dec_u64(&(high as u64))?;
-					self.dec_u64_padded(&(mid as u64), DIGITS_SPLIT)?;
-					self.dec_u64_padded(&(low as u64), DIGITS_SPLIT)
+					self.dec_u64(&(high as u64));
+					self.dec_u64_padded(&(mid as u64), DIGITS_SPLIT);
+					self.dec_u64_padded(&(low as u64), DIGITS_SPLIT);
 				} else if mid != 0 {
-					self.dec_u64(&(mid as u64))?;
-					self.dec_u64_padded(&(low as u64), DIGITS_SPLIT)
+					self.dec_u64(&(mid as u64));
+					self.dec_u64_padded(&(low as u64), DIGITS_SPLIT);
 				} else {
-					self.dec_u64(&(low as u64))
+					self.dec_u64(&(low as u64));
 				}
 			}
 		}
@@ -332,22 +370,22 @@ impl IoWriter {
 
 	/// Writes a [i128] as a decimal string into the output.
 	#[inline(always)]
-	pub fn dec_i128(&mut self, n: &i128) -> io::Result<()> {
+	pub fn dec_i128(&mut self, n: &i128) {
 		if *n < 0 {
-			self.u8(b'-')?;
+			self.u8(b'-');
 		}
-		self.dec_u128(&n.unsigned_abs())
+		self.dec_u128(&n.unsigned_abs());
 	}
 
 	/// Writes a [u128] as a hex string into the output.
 	#[inline]
-	pub fn hex_u128(&mut self, n: &u128) -> io::Result<()> {
+	pub fn hex_u128(&mut self, n: &u128) {
 		let digits = Self::u128_hex_digits(n);
 		if digits + STR_B16_HEADER.len() > self.buffer_available() {
-			self.flush_buffer()?;
+			self.write_buffer();
 		}
 
-		self.bytes(STR_B16_HEADER)?;
+		self.bytes(STR_B16_HEADER);
 
 		match digits {
 			1 => {
@@ -391,57 +429,59 @@ impl IoWriter {
 				self.buf_idx += digits;
 			}
 		}
-
-		Ok(())
 	}
 
 	/// Writes a [i128] as a hex string into the output.
 	#[inline]
-	pub fn hex_i128(&mut self, n: &i128) -> io::Result<()> {
+	pub fn hex_i128(&mut self, n: &i128) {
 		if *n < 0 {
-			self.u8(b'-')?;
+			self.u8(b'-');
 		}
-		self.hex_u128(&n.unsigned_abs())
+		self.hex_u128(&n.unsigned_abs());
 	}
 
 	/// Writes a [usize] as a decimal string into the output.
 	#[inline]
-	pub fn dec_usize(&mut self, n: &usize) -> io::Result<()> {
-		self.dec_u128(&(*n as u128))
+	pub fn dec_usize(&mut self, n: &usize) {
+		self.dec_u128(&(*n as u128));
 	}
 
 	/// Writes a [isize] as a decimal string into the output.
 	#[inline]
-	pub fn dec_isize(&mut self, n: &isize) -> io::Result<()> {
-		self.dec_i128(&(*n as i128))
+	pub fn dec_isize(&mut self, n: &isize) {
+		self.dec_i128(&(*n as i128));
 	}
 
 	/// Writes a [usize] as a hex string into the output.
 	#[inline]
-	pub fn hex_usize(&mut self, n: &usize) -> io::Result<()> {
-		self.hex_u128(&(*n as u128))
+	pub fn hex_usize(&mut self, n: &usize) {
+		self.hex_u128(&(*n as u128));
 	}
 
 	/// Writes a [isize] as a hex string into the output.
 	#[inline]
-	pub fn hex_isize(&mut self, n: &isize) -> io::Result<()> {
-		self.hex_i128(&(*n as i128))
+	pub fn hex_isize(&mut self, n: &isize) {
+		self.hex_i128(&(*n as i128));
 	}
 
 	/// Writes a [f64] as a decimal string into the output.
 	// TODO: optimize me!
 	#[inline]
-	pub fn dec_f64(&mut self, n: &f64) -> io::Result<()> {
-		self.flush_buffer()?;
-		write!(self.out, "{}", n)
+	pub fn dec_f64(&mut self, n: &f64) {
+		self.write_buffer();
+		if self.err.is_ok() {
+			self.err = write!(self.out, "{}", n)
+		}
 	}
 
 	/// Writes a [f64] as a decimal scientific notation string into the output.
 	// TODO: optimize me!
 	#[inline]
-	pub fn dec_f64_exp(&mut self, n: &f64) -> io::Result<()> {
-		self.flush_buffer()?;
-		write!(self.out, "{0:e}", n)
+	pub fn dec_f64_exp(&mut self, n: &f64) {
+		self.write_buffer();
+		if self.err.is_ok() {
+			self.err = write!(self.out, "{0:e}", n);
+		}
 	}
 }
 
@@ -455,18 +495,18 @@ mod test {
 	fn basic() {
 		let mut out = IoWriter::new_bytes();
 
-		out.u8(b'a').unwrap();
-		out.u8(b'B').unwrap();
-		out.u8(b'c').unwrap();
-		out.u8(b'D').unwrap();
-		out.space().unwrap();
-		out.str("lalalala").unwrap();
-		out.space().unwrap();
-		out.u8_repeated(b'X', 5).unwrap();
-		out.space().unwrap();
-		out.bool(&false).unwrap();
-		out.space().unwrap();
-		out.bool(&true).unwrap();
+		out.u8(b'a');
+		out.u8(b'B');
+		out.u8(b'c');
+		out.u8(b'D');
+		out.space();
+		out.str("lalalala");
+		out.space();
+		out.u8_repeated(b'X', 5);
+		out.space();
+		out.bool(&false);
+		out.space();
+		out.bool(&true);
 
 		assert_eq!(out.into_string().unwrap(), "aBcD lalalala XXXXX false true");
 	}
@@ -475,15 +515,15 @@ mod test {
 	fn string() {
 		let mut out = IoWriter::new_bytes();
 
-		out.str("lalala").unwrap();
-		out.space().unwrap();
-		out.str("lololo").unwrap();
-		out.space().unwrap();
-		out.str_right_padded("right_pad_ok", b'_', 16).unwrap();
-		out.space().unwrap();
-		out.str_right_padded("right_pad_nok", b' ', 5).unwrap();
-		out.space().unwrap();
-		out.str_right_padded("right_pad_exact", b'X', 15).unwrap();
+		out.str("lalala");
+		out.space();
+		out.str("lololo");
+		out.space();
+		out.str_right_padded("right_pad_ok", b'_', 16);
+		out.space();
+		out.str_right_padded("right_pad_nok", b' ', 5);
+		out.space();
+		out.str_right_padded("right_pad_exact", b'X', 15);
 
 		assert_eq!(out.into_string().unwrap(), "lalala lololo right_pad_ok____ right_pad_nok right_pad_exact");
 	}
@@ -504,7 +544,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_u64(&n).unwrap();
+			out.dec_u64(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -525,7 +565,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_i64(&n).unwrap();
+			out.dec_i64(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -547,7 +587,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_u64_padded(&n, pad_width).unwrap();
+			out.dec_u64_padded(&n, pad_width);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -565,7 +605,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_u128(&n).unwrap();
+			out.dec_u128(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -585,7 +625,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_i128(&n).unwrap();
+			out.dec_i128(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -606,7 +646,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.hex_u128(&n).unwrap();
+			out.hex_u128(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -628,7 +668,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.hex_i128(&n).unwrap();
+			out.hex_i128(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -668,7 +708,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_f64(&n).unwrap();
+			out.dec_f64(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -694,7 +734,7 @@ mod test {
 		] {
 			let mut out = IoWriter::new_bytes();
 
-			out.dec_f64_exp(&n).unwrap();
+			out.dec_f64_exp(&n);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}

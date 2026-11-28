@@ -80,12 +80,14 @@ impl sink::Sink for BlackHole {
 	}
 
 	fn log<'f>(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
-		self.formatter.write(&mut self.out, update)?;
-		self.formatter.write_delimiter(&mut self.out)
+		self.formatter.write(&mut self.out, update);
+		self.formatter.write_delimiter(&mut self.out);
+
+		self.out.status()
 	}
 
 	fn flush(&mut self) -> io::Result<()> {
-		Ok(())
+		self.out.flush()
 	}
 }
 

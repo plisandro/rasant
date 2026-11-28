@@ -3,16 +3,14 @@
 //!
 //! Outputs one CBOR-formatted map per log entry.
 
-use ntime::Timestamp;
-use ntime::{Format, Precision};
-use std::io;
-
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::ATTRIBUTE_KEY_MESSAGE;
 use crate::constant::DEFAULT_LOG_DELIMITER_BINARY;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::sink::LogUpdate;
 use crate::write::IoWriter;
+use ntime::Timestamp;
+use ntime::{Format, Precision};
 
 const MAX_8_BITS: u64 = (u8::MAX as u64) + 1;
 const MAX_16_BITS: u64 = (u16::MAX as u64) + 1;
@@ -30,147 +28,144 @@ pub fn default_format_config() -> FormatterConfig {
 
 // Serializes a null into a CBOR stream.
 #[inline]
-fn write_null(out: &mut IoWriter) -> io::Result<()> {
+fn write_null(out: &mut IoWriter) {
 	// tiny field type 7 (special), value 22 (null)
-	out.u8(((7 << 5) + 22) as u8)
+	out.u8(((7 << 5) + 22) as u8);
 }
 
 // Serializes a boolean into a CBOR stream.
 #[inline]
-fn write_bool(out: &mut IoWriter, b: bool) -> io::Result<()> {
+fn write_bool(out: &mut IoWriter, b: bool) {
 	// tiny field type 7 (special), value 20 (false) / 21 (true).
 	let val: u8 = match b {
 		false => 20,
 		true => 21,
 	};
 
-	out.u8((7 << 5) as u8 + val)
+	out.u8((7 << 5) as u8 + val);
 }
 
 // Serializes a 64-bit unsigned integer into a CBOR stream, for a given major type.
 #[inline]
-fn write_u64_with_major(out: &mut IoWriter, u: u64, major_mask: u8) -> io::Result<()> {
+fn write_u64_with_major(out: &mut IoWriter, u: u64, major_mask: u8) {
 	match u {
 		// tiny field
 		0..24 => out.u8(major_mask | (u as u8)),
 		// short field
 		24..MAX_8_BITS => {
-			out.u8(major_mask | 24_u8)?;
+			out.u8(major_mask | 24_u8);
 			out.u8(u as u8)
 		}
 		MAX_8_BITS..MAX_16_BITS => {
-			out.u8(major_mask | 25_u8)?;
-			out.bytes((u as u16).to_be_bytes().as_slice())
+			out.u8(major_mask | 25_u8);
+			out.bytes((u as u16).to_be_bytes().as_slice());
 		}
 		// long fields
 		MAX_16_BITS..MAX_32_BITS => {
-			out.u8(major_mask | 26_u8)?;
-			out.bytes((u as u32).to_be_bytes().as_slice())
+			out.u8(major_mask | 26_u8);
+			out.bytes((u as u32).to_be_bytes().as_slice());
 		}
 		MAX_32_BITS.. => {
-			out.u8(major_mask | 27_u8)?;
-			out.bytes(u.to_be_bytes().as_slice())
+			out.u8(major_mask | 27_u8);
+			out.bytes(u.to_be_bytes().as_slice());
 		}
 	}
 }
 
 // Serializes a 128-bit unsigned integer into a CBOR stream, for a given major type.
 #[inline]
-fn write_u128_with_major(out: &mut IoWriter, u: u128, major_mask: u8) -> io::Result<()> {
+fn write_u128_with_major(out: &mut IoWriter, u: u128, major_mask: u8) {
 	match u {
 		0..MAX_64_BITS => write_u64_with_major(out, u as u64, major_mask),
 		// bignum (tag 2 extension)
 		MAX_64_BITS.. => {
-			out.u8(((6 << 5) + 2) as u8)?;
-			out.u8(((2 << 5) + 8) as u8)?;
-			out.bytes(u.to_be_bytes().as_slice())
+			out.u8(((6 << 5) + 2) as u8);
+			out.u8(((2 << 5) + 8) as u8);
+			out.bytes(u.to_be_bytes().as_slice());
 		}
 	}
 }
 
 // Serializes a 64-bit unsigned integer into a CBOR stream.
 #[inline]
-fn write_u64(out: &mut IoWriter, u: u64) -> io::Result<()> {
-	write_u64_with_major(out, u, 0)
+fn write_u64(out: &mut IoWriter, u: u64) {
+	write_u64_with_major(out, u, 0);
 }
 
 // Serializes a 128-bit unsigned integer into a CBOR stream.
 #[inline]
-fn write_u128(out: &mut IoWriter, u: u128) -> io::Result<()> {
-	write_u128_with_major(out, u, 0)
+fn write_u128(out: &mut IoWriter, u: u128) {
+	write_u128_with_major(out, u, 0);
 }
 
 // Serializes a 64-bit signed integer into a CBOR stream.
 #[inline]
-fn write_i64(out: &mut IoWriter, i: i64) -> io::Result<()> {
-	if i >= 0 {
-		return write_u64_with_major(out, i as u64, 0);
+fn write_i64(out: &mut IoWriter, i: i64) {
+	match i {
+		0.. => write_u64_with_major(out, i as u64, 0),
+		..0 => write_u64_with_major(out, ((-1) - i) as u64, 1 << 5),
 	}
-
-	let n = ((-1) - i) as u64;
-	write_u64_with_major(out, n, 1 << 5)
 }
 
 // Serializes a 128-bit signed integer into a CBOR stream.
 #[inline]
-fn write_i128(out: &mut IoWriter, i: i128) -> io::Result<()> {
-	if i >= 0 {
-		return write_u128_with_major(out, i as u128, 0);
+fn write_i128(out: &mut IoWriter, i: i128) {
+	match i {
+		0.. => write_u128_with_major(out, i as u128, 0),
+		..0 => write_u128_with_major(out, ((-1) - i) as u128, 1 << 5),
 	}
-
-	let n = ((-1) - i) as u128;
-	write_u128_with_major(out, n, 1 << 5)
 }
 
 // Serializes a string into a CBOR stream.
 #[inline]
-fn write_string(out: &mut IoWriter, s: &str) -> io::Result<()> {
-	write_u64_with_major(out, s.len() as u64, 3 << 5)?;
-	out.bytes(s.as_bytes())
+fn write_string(out: &mut IoWriter, s: &str) {
+	write_u64_with_major(out, s.len() as u64, 3 << 5);
+	out.bytes(s.as_bytes());
 }
 
 // Serializes a double precision float into a CBOR stream.
 #[inline]
-fn write_float(out: &mut IoWriter, f: f64) -> io::Result<()> {
+fn write_float(out: &mut IoWriter, f: f64) {
 	// TODO: is this the best possible way to downcast?
 	let sf = f as f32;
 	match (sf as f64) == f {
 		true => {
 			// type 7, single precision float
-			out.u8(((7 << 5) + 26) as u8)?;
-			out.bytes(sf.to_be_bytes().as_slice())
+			out.u8(((7 << 5) + 26) as u8);
+			out.bytes(sf.to_be_bytes().as_slice());
 		}
 		false => {
 			// type 7, double precision float
-			out.u8(((7 << 5) + 27) as u8)?;
-			out.bytes(f.to_be_bytes().as_slice())
+			out.u8(((7 << 5) + 27) as u8);
+			out.bytes(f.to_be_bytes().as_slice());
 		}
 	}
 }
 
 // Serializes a timestamp into a CBOR stream; turns out there're dedicated types for second timestamps and RFC3339.
 #[inline]
-fn write_timestamp(out: &mut IoWriter, t: &Timestamp, f: &Format) -> io::Result<()> {
+fn write_timestamp(out: &mut IoWriter, t: &Timestamp, f: &Format) {
 	if let Some(i) = t.to_integer_as(f) {
 		if *f == Format::Timestamp(Precision::Seconds) {
 			// major type 6, tag 1 (epoch timestamp in seconds)
-			out.u8(((6 << 5) + 1) as u8)?;
+			out.u8(((6 << 5) + 1) as u8);
 		}
 		return write_u128(out, i);
 	}
 
 	if matches!(f, Format::Rfc3339(_, _)) {
 		// major type 6, tag 0 (date/time string)
-		out.u8((6 << 5) as u8)?;
+		out.u8((6 << 5) as u8);
 	}
 
 	// write timestamp as string
-	write_u64_with_major(out, t.string_len_as(f) as u64, 3 << 5)?;
-	f.write(out, t)
+	write_u64_with_major(out, t.string_len_as(f) as u64, 3 << 5);
+	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
+	f.write(out, t).unwrap();
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Cbor`] into a [`IoWriter`].
-pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) -> io::Result<()> {
+pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => write_null(out),
 		Scalar::Bool(b) => write_bool(out, *b),
@@ -184,55 +179,49 @@ pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) -> io::R
 		Scalar::LongUint(u) => write_u128(out, *u),
 		Scalar::Usize(s) => write_u128(out, *s as u128),
 		Scalar::Float(f) => write_float(out, *f),
-	}?;
-
-	Ok(())
+	}
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Cbor`] into a [`IoWriter`].
-pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) -> io::Result<()> {
+pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
 	match val {
-		Value::Scalar(s) => write_scalar(out, update, s)?,
+		Value::Scalar(s) => write_scalar(out, update, s),
 		Value::List(ss) => {
 			// major type 4 (array)
-			write_u64_with_major(out, ss.len() as u64, 4 << 5)?;
+			write_u64_with_major(out, ss.len() as u64, 4 << 5);
 			for i in 0..ss.len() {
-				write_scalar(out, update, &ss[i])?;
+				write_scalar(out, update, &ss[i]);
 			}
 		}
 		Value::Map(keys, ss) => {
 			// major type 5 (map)
-			write_u64_with_major(out, ss.len() as u64, 5 << 5)?;
+			write_u64_with_major(out, ss.len() as u64, 5 << 5);
 			for i in 0..keys.len() {
-				write_scalar(out, update, &keys[i])?;
-				write_scalar(out, update, &ss[i])?;
+				write_scalar(out, update, &keys[i]);
+				write_scalar(out, update, &ss[i]);
 			}
 		}
 	}
-
-	Ok(())
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::Cbor`] into a [`IoWriter`].
-pub fn write(out: &mut IoWriter, time_format: &Format, time_key: &str, update: &LogUpdate) -> io::Result<()> {
+pub fn write(out: &mut IoWriter, time_format: &Format, time_key: &str, update: &LogUpdate) {
 	// write output as a map (major type 5)
-	write_u64_with_major(out, (update.attributes_len() + 2) as u64, 5 << 5)?;
+	write_u64_with_major(out, (update.attributes_len() + 2) as u64, 5 << 5);
 
 	// time / timestamp
-	write_string(out, time_key)?;
-	write_timestamp(out, update.when(), time_format)?;
+	write_string(out, time_key);
+	write_timestamp(out, update.when(), time_format);
 
 	// message
-	write_string(out, ATTRIBUTE_KEY_MESSAGE)?;
-	write_string(out, update.message())?;
+	write_string(out, ATTRIBUTE_KEY_MESSAGE);
+	write_string(out, update.message());
 
 	// attributes
 	for (key, val) in update.attribute_iter() {
-		write_string(out, key)?;
-		write_value(out, update, &val)?;
+		write_string(out, key);
+		write_value(out, update, &val);
 	}
-
-	Ok(())
 }
 
 /* ----------------------- Tests ----------------------- */
@@ -306,7 +295,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_scalar(&mut out, &update, &s).is_ok());
+			write_scalar(&mut out, &update, &s);
 			assert_eq!(out.into_bytes().unwrap(), want, "{}", s);
 		}
 	}
@@ -340,7 +329,7 @@ mod tests {
 			let (f, want): (Format, &[u8]) = tc;
 			let mut out = IoWriter::new_bytes();
 
-			assert!(write_timestamp(&mut out, &ts, &f).is_ok());
+			write_timestamp(&mut out, &ts, &f);
 			assert_eq!(out.into_bytes().unwrap(), want);
 		}
 	}
@@ -387,7 +376,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_value(&mut out, &update, &v).is_ok());
+			write_value(&mut out, &update, &v);
 			assert_eq!(out.into_bytes().unwrap(), want);
 		}
 	}
@@ -416,7 +405,7 @@ mod tests {
 		];
 
 		let mut out = IoWriter::new_bytes();
-		assert!(write(&mut out, time_format, time_key, &update).is_ok());
+		write(&mut out, time_format, time_key, &update);
 		assert_eq!(out.into_bytes().unwrap(), want);
 	}
 
@@ -435,7 +424,7 @@ mod tests {
 		let when = Timestamp::try_from((2026, 4, 12, 17, 56, 39, 123, 456)).expect("failed to initialize timestamp");
 		let update = LogUpdate::from((&when, Level::Warning, 0, "test CBOR update #1", &attrs));
 
-		assert!(write(&mut out, time_format, time_key, &update).is_ok());
+		write(&mut out, time_format, time_key, &update);
 
 		// update #2
 		attrs.clear();
@@ -445,7 +434,7 @@ mod tests {
 		let when = Timestamp::try_from((2026, 4, 12, 17, 56, 39, 789, 12)).expect("failed to initialize timestamp");
 		let update = LogUpdate::from((&when, Level::Info, 0, "test CBOR update #2", &attrs));
 
-		assert!(write(&mut out, time_format, time_key, &update).is_ok());
+		write(&mut out, time_format, time_key, &update);
 
 		let want = [
 			0xa4, 0x69, 0x74, 0x69, 0x6d, 0x65, 0x73, 0x74, 0x61, 0x6d, 0x70, 0x1b, 0x18, 0xa5, 0xad, 0xaf, 0xe9, 0xec, 0x7c, 0x88, 0x67, 0x6d, 0x65, 0x73, 0x73, 0x61, 0x67, 0x65, 0x73, 0x74, 0x65,

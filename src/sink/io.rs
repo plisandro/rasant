@@ -2,10 +2,9 @@
 //!
 //! This sink can be used with any [`std::io::Write`] implementing [`Send`],
 //! and supports options such as configurable delimiters between log
-//! writes, flush-on-write, and buffering via [`std::io::BufWriter`].
+//! writes, flush-on-write, and write buffering.
 use std::io;
 
-use crate::constant::{IO_WRITER_DEFAULT_BUFFER_SIZE, IO_WRITER_MIN_BUFFER_SIZE};
 use crate::format;
 use crate::sink;
 use crate::sink::Sink;
@@ -62,7 +61,6 @@ impl IO {
 			Some(o) => o,
 			None => panic!("missing io::Write output for I/O sink"),
 		};
-		let buffer_size = if conf.buffered { IO_WRITER_DEFAULT_BUFFER_SIZE } else { IO_WRITER_MIN_BUFFER_SIZE };
 
 		Self {
 			name: conf.name,
@@ -72,7 +70,7 @@ impl IO {
 			initial_delimiter: conf.initial_delimiter,
 			delimiter_after_write: conf.delimiter_after_write,
 			flush_on_write: conf.flush_on_write,
-			out: IoWriter::with_buffer_capacity(cout, buffer_size),
+			out: IoWriter::new(cout),
 		}
 	}
 }
@@ -84,12 +82,12 @@ impl sink::Sink for IO {
 
 	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
 		if (!self.written_to && self.initial_delimiter) || !self.delimiter_after_write {
-			self.formatter.write_delimiter(&mut self.out)?;
+			self.formatter.write_delimiter(&mut self.out);
 		}
 
-		self.formatter.write(&mut self.out, update)?;
+		self.formatter.write(&mut self.out, update);
 		if self.delimiter_after_write {
-			self.formatter.write_delimiter(&mut self.out)?;
+			self.formatter.write_delimiter(&mut self.out);
 		}
 		self.written_to = true;
 
@@ -101,7 +99,8 @@ impl sink::Sink for IO {
 			// log update, even if this doesn't necessarily translate to a I/O operation.
 			self.out.flush_buffer()
 		} else {
-			Ok(())
+			// on buffered mode, check error state after each log update.
+			self.out.status()
 		}
 	}
 

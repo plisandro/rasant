@@ -4,7 +4,6 @@
 //! `{"timestamp":123456,"level":"info","message":"some log message","key_1":value_1,"key_2":[value_3, value_4]}`
 
 use ntime::Format;
-use std::io;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
@@ -23,13 +22,14 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) -> io::Result<()> {
+pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("null"),
 		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s, escape) => encoding::write_quoted_str(out, s.as_str(), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
-		Scalar::StringSlice(s, escape) => encoding::write_quoted_str(out, s, if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
-		Scalar::StringIndex(idx, escape) => encoding::write_quoted_str(out, update.str_by_idx(*idx), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
+		// TODO: improve encoding handling. unwraping here is safe as IoWritter's write() is infallible.
+		Scalar::String(s, escape) => encoding::write_quoted_str(out, s.as_str(), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
+		Scalar::StringSlice(s, escape) => encoding::write_quoted_str(out, s, if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
+		Scalar::StringIndex(idx, escape) => encoding::write_quoted_str(out, update.str_by_idx(*idx), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.dec_i128(i),
 		Scalar::Size(s) => out.dec_isize(s),
@@ -43,73 +43,73 @@ pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) -> io::R
 				out.dec_f64_exp(f)
 			}
 		}
-	}?;
-
-	Ok(())
+	}
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) -> io::Result<()> {
+pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
 	match val {
 		Value::Scalar(s) => write_scalar(out, update, s),
 		Value::List(ss) => {
-			out.u8(b'[')?;
+			out.u8(b'[');
 			for i in 0..ss.len() {
 				if i != 0 {
-					out.u8(b',')?;
+					out.u8(b',');
 				}
-				write_scalar(out, update, &ss[i])?;
+				write_scalar(out, update, &ss[i]);
 			}
-			out.u8(b']')
+			out.u8(b']');
 		}
 		Value::Map(keys, ss) => {
-			out.u8(b'{')?;
+			out.u8(b'{');
 			for i in 0..keys.len() {
 				if i != 0 {
-					out.u8(b',')?;
+					out.u8(b',');
 				}
-				write_scalar(out, update, &keys[i])?;
-				out.u8(b':')?;
-				write_scalar(out, update, &ss[i])?;
+				write_scalar(out, update, &keys[i]);
+				out.u8(b':');
+				write_scalar(out, update, &ss[i]);
 			}
-			out.u8(b'}')
+			out.u8(b'}');
 		}
 	}
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, update: &LogUpdate) -> io::Result<()> {
+pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, update: &LogUpdate) {
 	match time_format.to_integer_for(update.when()) {
 		Some(timestamp_int) => {
-			out.str("{\"")?;
-			out.str(time_key)?;
-			out.str("\":")?;
-			out.dec_u128(&timestamp_int)?;
-			out.str(",\"level\":\"")?;
+			out.str("{\"");
+			out.str(time_key);
+			out.str("\":");
+			out.dec_u128(&timestamp_int);
+			out.str(",\"level\":\"");
 		}
 		None => {
-			out.str("{\"")?;
-			out.str(time_key)?;
-			out.str("\":\"")?;
-			update.when().write(&mut out, time_format)?;
-			out.str("\",\"level\":\"")?;
+			out.str("{\"");
+			out.str(time_key);
+			out.str("\":\"");
+			// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
+			update.when().write(&mut out, time_format).unwrap();
+			out.str("\",\"level\":\"");
 		}
 	}
-	out.str(update.level().as_str())?;
-	out.str("\",\"")?;
-	out.str(ATTRIBUTE_KEY_MESSAGE)?;
-	out.str("\":")?;
-	encoding::write_quoted_str(&mut out, update.message(), &encoding::Mode::Rfc8259)?;
+	out.str(update.level().as_str());
+	out.str("\",\"");
+	out.str(ATTRIBUTE_KEY_MESSAGE);
+	out.str("\":");
+	// TODO: improve encoding handling. unwraping here is safe as IoWritter's write() is infallible.
+	encoding::write_quoted_str(&mut out, update.message(), &encoding::Mode::Rfc8259).unwrap();
 
 	// append fields
 	for (key, val) in update.attribute_iter() {
-		out.str(",\"")?;
-		out.str(key)?;
-		out.str("\":")?;
-		write_value(out, update, &val)?;
+		out.str(",\"");
+		out.str(key);
+		out.str("\":");
+		write_value(out, update, &val);
 	}
 
-	out.u8(b'}')
+	out.u8(b'}');
 }
 /* ----------------------- Tests ----------------------- */
 
@@ -150,7 +150,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_scalar(&mut out, &update, &s).is_ok());
+			write_scalar(&mut out, &update, &s);
 			assert_eq!(out.into_string().unwrap(), String::from(want));
 		}
 	}
@@ -186,7 +186,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_value(&mut out, &update, &v).is_ok());
+			write_value(&mut out, &update, &v);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -210,8 +210,7 @@ mod tests {
 		let want = "{\"timestamp\":1776016599123000456,\"level\":\"warning\",\"message\":\"test JSON update ❤\u{fe0f}\",\"an_int\":123,\"a_float\":-4.56789e2,\"some_string\":\"hi there! \\u005co\\u002f\",\"nothing\":null,\"a_list\":[349834934,true],\"a_map\":{\"key #1\":false,\"key #2\":\"weee\"}}";
 		let mut out = IoWriter::new_bytes();
 
-		assert!(write(&mut out, time_format, time_key, &update).is_ok());
-		assert!(out.flush().is_ok());
+		write(&mut out, time_format, time_key, &update);
 		assert_eq!(out.into_string().unwrap(), String::from(want));
 	}
 }

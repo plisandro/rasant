@@ -6,8 +6,6 @@ mod compact;
 mod full;
 mod json;
 
-use std::io;
-
 use crate::TimeFormat;
 use crate::constant::{ATTRIBUTE_KEY_TIME, ATTRIBUTE_KEY_TIMESTAMP};
 use crate::sink::LogUpdate;
@@ -171,7 +169,7 @@ impl Formatter {
 
 	/// Writes a formatted [`LogUpdate`] into a [`io::Write`].
 	#[inline]
-	pub fn write(&mut self, out: &mut IoWriter, update: &LogUpdate) -> io::Result<()> {
+	pub fn write(&mut self, out: &mut IoWriter, update: &LogUpdate) {
 		match self.format {
 			OutputFormat::Compact => compact::write(out, &self.time_format, update),
 			OutputFormat::ColorCompact => color_compact::write(out, &self.time_format, update),
@@ -186,7 +184,8 @@ impl Formatter {
 	pub fn as_bytes(&mut self, update: &LogUpdate) -> Vec<u8> {
 		let mut out = IoWriter::new_bytes();
 
-		match self.write(&mut out, update).and_then(|_| out.into_bytes()) {
+		self.write(&mut out, update);
+		match out.into_bytes() {
 			Ok(bytes) => bytes,
 			Err(e) => panic!("failed to convert log update {update:?} to bytes: {e}"),
 		}
@@ -196,7 +195,8 @@ impl Formatter {
 	pub fn as_string(&mut self, update: &LogUpdate) -> String {
 		let mut out = IoWriter::new_bytes();
 
-		match self.write(&mut out, update).and_then(|_| out.into_string()) {
+		self.write(&mut out, update);
+		match out.into_string() {
 			Ok(s) => s,
 			Err(e) => panic!("failed to convert log update {update:?} to String: {e}"),
 		}
@@ -207,12 +207,9 @@ impl Formatter {
 		self.delimiter.as_slice()
 	}
 
-	/// Write the formatter's delimiter into a [`io::Write`].
-	pub fn write_delimiter<T: io::Write>(&self, out: &mut T) -> io::Result<()> {
-		match out.write_all(self.delimiter.as_slice()) {
-			Ok(_) => Ok(()),
-			Err(e) => Err(e),
-		}
+	/// Write the formatter's delimiter into a [`IoWriter`]
+	pub fn write_delimiter(&self, out: &mut IoWriter) {
+		out.bytes(self.delimiter.as_slice())
 	}
 }
 

@@ -4,7 +4,6 @@
 //! `2026-01-02 15:16:17.890 INF some log message key_1=value_1 key2=[value_2, value_3]`
 
 use ntime::Format;
-use std::io;
 
 use crate::attributes::value::Value;
 use crate::attributes::{Metadata, MetadataField, MetadataImpl};
@@ -26,7 +25,7 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::ColorCompact`] into a [`IoWriter`].
-fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) -> io::Result<()> {
+fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
 	compact::write_value(out, update, val)
 }
 
@@ -60,31 +59,30 @@ pub fn val_color(meta: Metadata) -> Color {
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::ColorCompact`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, time_format: &Format, update: &LogUpdate) -> io::Result<()> {
+pub fn write(mut out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
 	// build output header: "timestamp level message"
-	out.str(Color::White.to_escape_str())?;
-	update.when().write(&mut out, time_format)?;
-	out.space()?;
-	out.str(update.level().color().to_escape_str())?;
-	out.str(update.level().as_short_str())?;
-	out.space()?;
-	out.str(message_color(update).to_escape_str())?;
-	out.str(update.message())?;
+	out.str(Color::White.to_escape_str());
+	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
+	update.when().write(&mut out, time_format).unwrap();
+	out.space();
+	out.str(update.level().color().to_escape_str());
+	out.str(update.level().as_short_str());
+	out.space();
+	out.str(message_color(update).to_escape_str());
+	out.str(update.message());
 
 	// append fields: " key=value"
 	for (key, val, meta) in update.attribute_full_iter() {
-		out.space()?;
-		out.str(key_color(meta).to_escape_str())?;
-		out.str(key)?;
-		out.u8(b'=')?;
-		out.str(val_color(meta).to_escape_str())?;
-		write_value(out, update, &val)?;
+		out.space();
+		out.str(key_color(meta).to_escape_str());
+		out.str(key);
+		out.u8(b'=');
+		out.str(val_color(meta).to_escape_str());
+		write_value(out, update, &val);
 	}
 
 	// reset console color at the end
-	out.str(Color::Default.to_escape_str())?;
-
-	Ok(())
+	out.str(Color::Default.to_escape_str());
 }
 
 /* ----------------------- Tests ----------------------- */
@@ -128,7 +126,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_value(&mut out, &update, &v).is_ok());
+			write_value(&mut out, &update, &v);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -161,7 +159,7 @@ mod tests {
 			console::mocks::with_colorterm(enable, || {
 				let mut out = IoWriter::new_bytes();
 
-				assert!(write(&mut out, time_format, &update).is_ok());
+				write(&mut out, time_format, &update);
 				assert_eq!(out.into_string().unwrap(), String::from(want));
 			})
 		}

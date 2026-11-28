@@ -10,7 +10,6 @@
 //! ```
 
 use ntime::Format;
-use std::io;
 
 use crate::attributes::value::Value;
 use crate::attributes::{MetadataField, MetadataImpl};
@@ -33,8 +32,8 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Full`] into a [`IoWriter`].
-fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) -> io::Result<()> {
-	compact::write_value(out, update, val)
+fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
+	compact::write_value(out, update, val);
 }
 
 /// Compute spacer length based on the [`LogDepth`] for a [`LogUpdate`].
@@ -47,76 +46,74 @@ fn depth_spacer_len(depth: LogDepth) -> usize {
 }
 
 /// Write a spacer based on the [`LogDepth`] for a [`LogUpdate`].
-fn write_depth_spacer(out: &mut IoWriter, depth: LogDepth) -> io::Result<()> {
+fn write_depth_spacer(out: &mut IoWriter, depth: LogDepth) {
 	if depth <= FORMAT_FULL_MAX_DEPTH {
 		for _ in 0..depth {
-			out.str(FORMAT_FULL_DEPTH_SEPARATOR)?;
+			out.str(FORMAT_FULL_DEPTH_SEPARATOR);
 		}
-
-		return Ok(());
+		return;
 	}
 
 	let half: LogDepth = FORMAT_FULL_MAX_DEPTH / 2;
 
 	for _ in 0..half {
-		out.str(FORMAT_FULL_DEPTH_SEPARATOR)?;
+		out.str(FORMAT_FULL_DEPTH_SEPARATOR);
 	}
-	out.str(FORMAT_FULL_DEPTH_ELLIPSIS)?;
+	out.str(FORMAT_FULL_DEPTH_ELLIPSIS);
 	for _ in 0..FORMAT_FULL_MAX_DEPTH - half - 1 {
-		out.str(FORMAT_FULL_DEPTH_SEPARATOR)?;
+		out.str(FORMAT_FULL_DEPTH_SEPARATOR);
 	}
-
-	Ok(())
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::Full`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) -> io::Result<()> {
+pub fn write(mut out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) {
 	// compute header length to properly align all log output lines
 	// "<time str> [WARNING]" + <depth spacer>
 	let header_len: usize = update.when().string_len_as(time_format) + 10 + depth_spacer_len(*update.depth());
 
 	// build output header: "timestamp [level] message"
-	update.when().write(&mut out, time_format)?;
-	out.str(" [")?;
-	out.str_right_padded(update.level().as_long_str(), b' ', LEVEL_LONG_NAME_MAX_LENGTH)?;
-	out.u8(b']')?;
-	write_depth_spacer(out, *update.depth())?;
+	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
+	update.when().write(&mut out, time_format).unwrap();
+	out.str(" [");
+	out.str_right_padded(update.level().as_long_str(), b' ', LEVEL_LONG_NAME_MAX_LENGTH);
+	out.u8(b']');
+	write_depth_spacer(out, *update.depth());
 
 	// output fixed attributes on the first line, if any...
 	let mut wrote: bool = false;
 	for (key, val, meta) in update.attribute_full_iter() {
 		if !meta.get(MetadataField::Ephemeral) {
-			out.space()?;
-			out.str(key)?;
-			out.u8(b'=')?;
-			write_value(out, update, &val)?;
+			out.space();
+			out.str(key);
+			out.u8(b'=');
+			write_value(out, update, &val);
 			wrote = true;
 		}
 	}
 	if wrote {
-		out.bytes(delimiter.as_slice())?;
-		out.u8_repeated(b' ', header_len)?;
+		out.bytes(delimiter.as_slice());
+		out.u8_repeated(b' ', header_len);
 	}
 
 	// ...ephemeral attributes on a second line, if any...
 	wrote = false;
 	for (key, val, meta) in update.attribute_full_iter() {
 		if meta.get(MetadataField::Ephemeral) {
-			out.space()?;
-			out.str(key)?;
-			out.u8(b'=')?;
-			write_value(out, update, &val)?;
+			out.space();
+			out.str(key);
+			out.u8(b'=');
+			write_value(out, update, &val);
 			wrote = true;
 		}
 	}
 	if wrote {
-		out.bytes(delimiter.as_slice())?;
-		out.u8_repeated(b' ', header_len)?;
+		out.bytes(delimiter.as_slice());
+		out.u8_repeated(b' ', header_len);
 	}
 
 	// ...then the message body.
-	out.space()?;
-	out.str(update.message())
+	out.space();
+	out.str(update.message());
 }
 
 /* ----------------------- Tests ----------------------- */
@@ -160,8 +157,7 @@ mod tests {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			assert!(write_value(&mut out, &update, &v).is_ok());
-			assert!(out.flush().is_ok());
+			write_value(&mut out, &update, &v);
 			assert_eq!(out.into_string().unwrap(), want);
 		}
 	}
@@ -204,7 +200,7 @@ mod tests {
 			let update = LogUpdate::from((&pupdate, &attrs));
 			let time_format = &ntime::Format::Timestamp(ntime::Precision::Nanoseconds);
 
-			assert!(write(&mut out, &delimiter, time_format, &update).is_ok());
+			write(&mut out, &delimiter, time_format, &update);
 			assert_eq!(out.into_string().unwrap(), String::from(want));
 		}
 	}

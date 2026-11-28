@@ -1,6 +1,5 @@
 use std::env;
 use std::fmt;
-use std::io;
 use std::sync::LazyLock;
 
 use crate::constant::ENV_VAR_COLORTERM;
@@ -118,18 +117,18 @@ impl Color {
 	}
 
 	#[inline]
-	pub fn write(&self, out: &mut IoWriter) -> io::Result<()> {
-		out.str(self.to_escape_str())
+	pub fn write(&self, out: &mut IoWriter) {
+		out.str(self.to_escape_str());
 	}
 
 	#[inline]
-	pub fn write_bg(&self, out: &mut IoWriter) -> io::Result<()> {
-		out.str(self.to_bg_escape_str())
+	pub fn write_bg(&self, out: &mut IoWriter) {
+		out.str(self.to_bg_escape_str());
 	}
 
-	pub fn write_reset(out: &mut IoWriter) -> io::Result<()> {
-		Self::Default.write(out)?;
-		Self::Default.write_bg(out)
+	pub fn write_reset(out: &mut IoWriter) {
+		Self::Default.write(out);
+		Self::Default.write_bg(out);
 	}
 }
 
