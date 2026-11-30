@@ -66,14 +66,13 @@ fn write_depth_spacer(out: &mut IoWriter, depth: LogDepth) {
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::Full`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) {
+pub fn write(out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) {
 	// compute header length to properly align all log output lines
 	// "<time str> [WARNING]" + <depth spacer>
 	let header_len: usize = update.when().string_len_as(time_format) + 10 + depth_spacer_len(*update.depth());
 
 	// build output header: "timestamp [level] message"
-	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
-	update.when().write(&mut out, time_format).unwrap();
+	out.timestamp(update.when(), time_format);
 	out.str(" [");
 	out.str_right_padded(update.level().as_long_str(), b' ', LEVEL_LONG_NAME_MAX_LENGTH);
 	out.u8(b']');

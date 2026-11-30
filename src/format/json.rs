@@ -89,8 +89,7 @@ pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, updat
 			out.str("{\"");
 			out.str(time_key);
 			out.str("\":\"");
-			// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
-			update.when().write(&mut out, time_format).unwrap();
+			out.timestamp(update.when(), time_format);
 			out.str("\",\"level\":\"");
 		}
 	}

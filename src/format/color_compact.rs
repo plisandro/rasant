@@ -59,11 +59,10 @@ pub fn val_color(meta: Metadata) -> Color {
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::ColorCompact`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
+pub fn write(out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
 	// build output header: "timestamp level message"
 	out.str(Color::White.to_escape_str());
-	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
-	update.when().write(&mut out, time_format).unwrap();
+	out.timestamp(update.when(), time_format);
 	out.space();
 	out.str(update.level().color().to_escape_str());
 	out.str(update.level().as_short_str());

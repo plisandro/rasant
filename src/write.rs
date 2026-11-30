@@ -483,6 +483,21 @@ impl IoWriter {
 			self.err = write!(self.out, "{0:e}", n);
 		}
 	}
+
+	/// Writes a [`ntime::Timestamp`] as string into the output.
+	#[inline]
+	pub fn timestamp(&mut self, ts: &ntime::Timestamp, format: &ntime::Format) {
+		if self.buffer_available() < ntime::TIMESTAMP_WRITE_BUFFER_MIN_SIZE {
+			self.write_buffer();
+		}
+
+		if self.is_ok() {
+			match ts.write_to_slice(&mut self.buf[self.buf_idx..], format) {
+				Ok(l) => self.buf_idx += l,
+				Err(e) => self.err = Err(e),
+			}
+		}
+	}
 }
 
 /* ----------------------- Tests ----------------------- */

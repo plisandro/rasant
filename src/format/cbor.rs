@@ -160,8 +160,7 @@ fn write_timestamp(out: &mut IoWriter, t: &Timestamp, f: &Format) {
 
 	// write timestamp as string
 	write_u64_with_major(out, t.string_len_as(f) as u64, 3 << 5);
-	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
-	f.write(out, t).unwrap();
+	out.timestamp(t, f);
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Cbor`] into a [`IoWriter`].

@@ -69,10 +69,9 @@ pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
 }
 
 /// Serializes a [`LogUpdate`] as [`OutputFormat::Compact`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
+pub fn write(out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
 	// build output header: "timestamp [level] message"
-	// TODO: use a dedicated IoWriter method for timestamps. unwrapping here is safe as IoWriter's write() is infallible.
-	update.when().write(&mut out, time_format).unwrap();
+	out.timestamp(update.when(), time_format);
 	out.str(" [");
 	out.str(update.level().as_short_str());
 	out.str("] ");
