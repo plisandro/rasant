@@ -7,7 +7,7 @@
 //!   - [Scalar][Value::Scalar]s are converted directly to field values.
 //!   - [List][Value::List]s are converted directly to repeated field values.
 //!   - [Map][Value::Map]s have no native representation in journal entries,
-//!     so they get converted into a repeated field of `{key: value}`.
+//!     so they get converted into a repeated field of `{key: value}` entries.
 //!
 //! Log attributes can optionally also be serialized as text, alongside the journal
 //! message, via [`MessageFormat::WithAttributes`].
@@ -16,13 +16,13 @@
 //! output, unless explicitly set to JSON.
 
 use std::io;
-use std::io::Write;
 use std::os::unix::net::UnixDatagram;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
-use crate::constant::{DEFAULT_CAPACITY, DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
+use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::encoding;
 use crate::sink;
+use crate::write::{MemWriter, Writer};
 
 /// Defines how journald messages are formatted.
 #[derive(Debug, PartialEq)]
@@ -62,7 +62,7 @@ pub struct Journald {
 	// datagram is optional only for testing purposes
 	datagram: Option<UnixDatagram>,
 	process_id: u32,
-	output_buf: Vec<u8>,
+	buf: MemWriter,
 }
 
 impl Journald {
@@ -73,7 +73,7 @@ impl Journald {
 			message_format: conf.message_format,
 			datagram: None,
 			process_id: *PROCESS_ID,
-			output_buf: Vec::with_capacity(DEFAULT_CAPACITY),
+			buf: MemWriter::new(),
 		}
 	}
 
@@ -90,69 +90,145 @@ impl Journald {
 	}
 
 	// serializes a [`Scalar`] as text into the write buffer.
-	fn write_buf_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) -> io::Result<()> {
-		let out = &mut self.output_buf;
+	#[inline]
+	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+		let out = &mut self.buf;
 		match s {
-			Scalar::None => write!(out, "="),
-			Scalar::Bool(b) => write!(out, "={}", b),
+			Scalar::None => out.str("<none>"),
+			Scalar::Bool(b) => out.bool(b),
+			Scalar::String(s, _) => encoding::write_quoted_str(out, s.as_str(), &encoding::Mode::Utf8Escaped),
+			Scalar::StringSlice(s, _) => encoding::write_quoted_str(out, s, &encoding::Mode::Utf8Escaped),
+			Scalar::StringIndex(idx, _) => encoding::write_quoted_str(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Escaped),
+			Scalar::Int(i) => out.dec_i64(i),
+			Scalar::LongInt(i) => out.hex_i128(i),
+			Scalar::Size(i) => out.hex_isize(i),
+			Scalar::Uint(u) => out.dec_u64(u),
+			Scalar::LongUint(u) => out.hex_u128(u),
+			Scalar::Usize(u) => out.hex_usize(u),
+			Scalar::Float(f) => out.dec_f64(f),
+		}
+	}
+
+	// serializes a [`Scalar`] as value for a key/value journald entry, into the write buffer.
+	#[inline]
+	fn write_kv_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+		let out = &mut self.buf;
+		match s {
+			Scalar::None => out.u8(b'='),
+			Scalar::Bool(b) => {
+				out.u8(b'=');
+				out.bool(b);
+			}
 			Scalar::String(s, _) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8JournalDataValue),
 			Scalar::StringSlice(s, _) => encoding::str_write(out, s, &encoding::Mode::Utf8JournalDataValue),
 			Scalar::StringIndex(idx, _) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8JournalDataValue),
-			Scalar::Int(i) => write!(out, "={}", i),
-			Scalar::LongInt(i) => write!(out, "={}", i),
-			Scalar::Size(s) => write!(out, "={}", s),
-			Scalar::Uint(i) => write!(out, "={}", i),
-			Scalar::LongUint(u) => write!(out, "={}", u),
-			Scalar::Usize(u) => write!(out, "={}", u),
-			Scalar::Float(f) => write!(out, "={}", f),
+			Scalar::Int(i) => {
+				out.u8(b'=');
+				out.dec_i64(i);
+			}
+			Scalar::LongInt(i) => {
+				out.u8(b'=');
+				out.dec_i128(i);
+			}
+			Scalar::Size(i) => {
+				out.u8(b'=');
+				out.dec_isize(i);
+			}
+			Scalar::Uint(u) => {
+				out.u8(b'=');
+				out.dec_u64(u);
+			}
+			Scalar::LongUint(u) => {
+				out.u8(b'=');
+				out.dec_u128(u);
+			}
+			Scalar::Usize(u) => {
+				out.u8(b'=');
+				out.dec_usize(u);
+			}
+			Scalar::Float(f) => {
+				out.u8(b'=');
+				out.dec_f64(f)
+			}
 		}
 	}
 
 	// serializes a [`Value`] as text into the write buffer.
-	fn write_buf_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &Value) -> io::Result<()> {
+	#[inline]
+	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &Value) {
+		match val {
+			Value::Scalar(s) => self.write_scalar(container, s),
+			Value::List(ss) => {
+				self.buf.u8(b'[');
+				for i in 0..ss.len() {
+					if i != 0 {
+						self.buf.str(", ");
+					}
+					self.write_scalar(container, &ss[i]);
+				}
+				self.buf.u8(b']');
+			}
+			Value::Map(mkeys, mvals) => {
+				self.buf.u8(b'{');
+				for i in 0..mkeys.len() {
+					if i != 0 {
+						self.buf.str(", ");
+					}
+					self.write_scalar(container, &mkeys[i]);
+					self.buf.str(": ");
+					self.write_scalar(container, &mvals[i]);
+				}
+				self.buf.u8(b'}');
+			}
+		}
+	}
+
+	// serializes a [`&str`]/[`Value`] pair as a key/value journald entry, into the write buffer.
+	#[inline]
+	fn write_kv<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &Value) {
 		match val {
 			Value::Scalar(s) => {
-				encoding::str_write(&mut self.output_buf, key, &encoding::Mode::Utf8Uppercase)?;
-				self.write_buf_scalar(container, s)?;
-				self.output_buf.write_all(b"\n")?;
+				encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+				self.write_kv_scalar(container, s);
+				self.buf.newline();
 			}
 			// lists are represented as a repeated set of keys
 			Value::List(ss) => {
 				for s in *ss {
-					encoding::str_write(&mut self.output_buf, key, &encoding::Mode::Utf8Uppercase)?;
-					self.write_buf_scalar(container, s)?;
-					self.output_buf.write_all(b"\n")?;
+					encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+					self.write_kv_scalar(container, s);
+					self.buf.newline();
 				}
 			}
-			// maps are represented as a repeated set of keys with JSON content
+			// maps are represented as a repeated set of keys with "{key: value}" content
 			Value::Map(mkeys, mvals) => {
 				for i in 0..mkeys.len() {
-					encoding::str_write(&mut self.output_buf, key, &encoding::Mode::Utf8Uppercase)?;
-					writeln!(&mut self.output_buf, "={{{key}: {val}}}", key = mkeys[i], val = mvals[i])?;
+					encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+					self.buf.str("={");
+					self.write_scalar(container, &mkeys[i]);
+					self.buf.str(": ");
+					self.write_scalar(container, &mvals[i]);
+					self.buf.str("}\n");
 				}
 			}
 		}
-
-		Ok(())
 	}
 
-	// Serializes all attributes as journald fields into the write buffer.
-	fn write_buf_attribute_fields(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	// Serializes all attributes as journald key/value entries into the write buffer.
+	fn write_kv_attributes(&mut self, update: &sink::LogUpdate) {
 		for (key, val) in update.attribute_iter() {
-			self.write_buf_value(update, key, &val)?;
+			self.write_kv(update, key, &val);
 		}
-
-		Ok(())
 	}
 
-	// Serializes all attributes as plaintext into the write buffer.
-	fn write_buf_attributes_text(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
-		// TODO: handle escaping?
+	// Serializes all attributes as text into the write buffer.
+	fn write_attributes(&mut self, update: &sink::LogUpdate) {
 		for (key, val) in update.attribute_iter() {
-			write!(&mut self.output_buf, " {key}={val}")?;
+			self.buf.space();
+			self.buf.str(key);
+			self.buf.u8(b'=');
+			self.write_value(update, &val);
 		}
-
-		Ok(())
 	}
 }
 
@@ -162,19 +238,20 @@ impl sink::Sink for Journald {
 	}
 
 	fn log<'f>(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
-		self.output_buf.clear();
+		self.buf.clear();
 
 		// TODO: add _HOSTNAME?
-		write!(
-			&mut self.output_buf,
-			"_PID={pid}
-_SOURCE_REALTIME_TIMESTAMP={timestamp}
-PRIORITY={level}
-MESSAGE\n",
-			pid = self.process_id,
-			timestamp = update.when().as_millis(),
-			level = update.level().syslog_severity(),
-		)?;
+		self.buf.str("_PID=");
+		self.buf.dec_u64(&(self.process_id as u64));
+		self.buf.newline();
+		self.buf.str("_SOURCE_REALTIME_TIMESTAMP=");
+		self.buf.dec_u128(&update.when().as_millis());
+		self.buf.newline();
+		self.buf.str("PRIORITY=");
+		self.buf.dec_u64(&(update.level().syslog_severity() as u64));
+		self.buf.newline();
+		self.buf.str("MESSAGE");
+		self.buf.newline();
 
 		// MESSAGEs must be RLEncoded, per https://systemd.io/JOURNAL_NATIVE_PROTOCOL/, as
 		// we a) need to account for possible LFs in the message body, and b) don't know
@@ -183,21 +260,21 @@ MESSAGE\n",
 		// the message byte count is then spliced on the right position to comply with the
 		// journald protocol.
 		//
-		let msg_start = self.output_buf.len();
-		self.output_buf.write_all(update.message().as_bytes())?;
+		let msg_start = self.buf.len();
+		self.buf.str(update.message());
 		if self.message_format == MessageFormat::WithAttributes {
-			self.write_buf_attributes_text(update)?;
+			self.write_attributes(update);
 		}
 
 		// the final LF doesn't count against the message size
-		let msg_len = self.output_buf.len() - msg_start;
-		self.output_buf.write_all(b"\n")?;
-		self.output_buf.splice(msg_start..msg_start, (msg_len as u64).to_le_bytes());
+		let msg_len = self.buf.len() - msg_start;
+		self.buf.newline();
+		self.buf.insert_bytes(msg_start, (msg_len as u64).to_le_bytes().as_slice());
 
-		self.write_buf_attribute_fields(update)?;
+		self.write_kv_attributes(update);
 
 		if let Some(dg) = &self.datagram {
-			dg.send(self.output_buf.as_slice())?;
+			dg.send(self.buf.as_slice())?;
 		}
 
 		Ok(())
@@ -235,7 +312,7 @@ mod tests {
 		let want_raw = b"_PID=12345
 _SOURCE_REALTIME_TIMESTAMP=1776016599123
 PRIORITY=4
-MESSAGE\n\x1a\0\0\0\0\0\0\0test Syslog message update
+MESSAGE\n\x1c\0\0\0\0\0\0\0test Journald message update
 AN_INT=123
 A_FLOAT=-456.789
 SOME_STRING\n\x0d\0\0\0\0\0\0\0hi there! \xe2\x9d\xa4
@@ -249,7 +326,7 @@ A_MAP={\"key #2\": \"weee \\u{1f494}\"}
 		let want_with_attrs = b"_PID=12345
 _SOURCE_REALTIME_TIMESTAMP=1776016599123
 PRIORITY=4
-MESSAGE\n\xb4\0\0\0\0\0\0\0test Syslog message update an_int=123 a_float=-456.789 some_string=\"hi there! \\u{2764}\" a_list=[0x14da0eb6, true] nothing=<none> a_map={\"key #1\": false, \"key #2\": \"weee \\u{1f494}\"}
+MESSAGE\n\xb6\0\0\0\0\0\0\0test Journald message update an_int=123 a_float=-456.789 some_string=\"hi there! \\u{2764}\" a_list=[0x14da0eb6, true] nothing=<none> a_map={\"key #1\": false, \"key #2\": \"weee \\u{1f494}\"}
 AN_INT=123
 A_FLOAT=-456.789
 SOME_STRING\n\x0d\0\0\0\0\0\0\0hi there! \xe2\x9d\xa4
@@ -275,7 +352,7 @@ A_MAP={\"key #2\": \"weee \\u{1f494}\"}
 			);
 
 			let when = Timestamp::try_from((2026, 4, 12, 17, 56, 39, 123, 456)).expect("failed to initialize timestamp");
-			let update = LogUpdate::from((&when, Level::Warning, 1, "test Syslog message update", &attrs));
+			let update = LogUpdate::from((&when, Level::Warning, 1, "test Journald message update", &attrs));
 
 			let mut sink = Journald::black_hole(JournaldConfig {
 				message_format,
@@ -284,9 +361,7 @@ A_MAP={\"key #2\": \"weee \\u{1f494}\"}
 			sink.process_id = 12345;
 
 			assert!(sink.log(&update).is_ok());
-
-			let got = &sink.output_buf;
-			assert_eq!(got, want);
+			assert_eq!(sink.buf.as_slice(), want);
 		}
 	}
 }

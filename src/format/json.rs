@@ -10,7 +10,7 @@ use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
 use crate::encoding;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::sink::LogUpdate;
-use crate::write::IoWriter;
+use crate::write::Writer;
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::Json`].
 pub fn default_format_config() -> FormatterConfig {
@@ -21,15 +21,14 @@ pub fn default_format_config() -> FormatterConfig {
 	}
 }
 
-/// Serializes a [`Scalar`] for [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) {
+/// Serializes a [`Scalar`] for [`OutputFormat::Json`] into a [`Writer`].
+pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("null"),
 		Scalar::Bool(b) => out.bool(b),
-		// TODO: improve encoding handling. unwraping here is safe as IoWritter's write() is infallible.
-		Scalar::String(s, escape) => encoding::write_quoted_str(out, s.as_str(), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
-		Scalar::StringSlice(s, escape) => encoding::write_quoted_str(out, s, if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
-		Scalar::StringIndex(idx, escape) => encoding::write_quoted_str(out, update.str_by_idx(*idx), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }).unwrap(),
+		Scalar::String(s, escape) => encoding::write_quoted_str(out, s.as_str(), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
+		Scalar::StringSlice(s, escape) => encoding::write_quoted_str(out, s, if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
+		Scalar::StringIndex(idx, escape) => encoding::write_quoted_str(out, update.str_by_idx(*idx), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.dec_i128(i),
 		Scalar::Size(s) => out.dec_isize(s),
@@ -46,8 +45,8 @@ pub fn write_scalar(out: &mut IoWriter, update: &LogUpdate, s: &Scalar) {
 	}
 }
 
-/// Serializes a [`Value`] for [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
+/// Serializes a [`Value`] for [`OutputFormat::Json`] into a [`Writer`].
+pub fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
 	match val {
 		Value::Scalar(s) => write_scalar(out, update, s),
 		Value::List(ss) => {
@@ -75,8 +74,8 @@ pub fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
 	}
 }
 
-/// Serializes a [`LogUpdate`] as [`OutputFormat::Json`] into a [`IoWriter`].
-pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, update: &LogUpdate) {
+/// Serializes a [`LogUpdate`] as [`OutputFormat::Json`] into a [`Writer`].
+pub fn write<W: Writer>(out: &mut W, time_format: &Format, time_key: &str, update: &LogUpdate) {
 	match time_format.to_integer_for(update.when()) {
 		Some(timestamp_int) => {
 			out.str("{\"");
@@ -97,8 +96,7 @@ pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, updat
 	out.str("\",\"");
 	out.str(ATTRIBUTE_KEY_MESSAGE);
 	out.str("\":");
-	// TODO: improve encoding handling. unwraping here is safe as IoWritter's write() is infallible.
-	encoding::write_quoted_str(&mut out, update.message(), &encoding::Mode::Rfc8259).unwrap();
+	encoding::write_quoted_str(out, update.message(), &encoding::Mode::Rfc8259);
 
 	// append fields
 	for (key, val) in update.attribute_iter() {
@@ -116,9 +114,11 @@ pub fn write(mut out: &mut IoWriter, time_format: &Format, time_key: &str, updat
 mod tests {
 	use super::*;
 
+	use ntime::Timestamp;
+
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::level::Level;
-	use ntime::Timestamp;
+	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_scalar() {
@@ -143,14 +143,14 @@ mod tests {
 			(Scalar::from(f64::NAN), "null"),
 		] {
 			let (s, want): (Scalar, &str) = tc;
-			let mut out = IoWriter::new(Vec::<u8>::new());
+			let mut buf = MemWriter::new();
 
 			let when = Timestamp::now();
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			write_scalar(&mut out, &update, &s);
-			assert_eq!(out.into_string().unwrap(), String::from(want));
+			write_scalar(&mut buf, &update, &s);
+			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}
 
@@ -179,14 +179,14 @@ mod tests {
 			),
 		] {
 			let (v, want): (Value, &str) = tc;
-			let mut out = IoWriter::new_bytes();
+			let mut buf = MemWriter::new();
 
 			let when = Timestamp::now();
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			write_value(&mut out, &update, &v);
-			assert_eq!(out.into_string().unwrap(), want);
+			write_value(&mut buf, &update, &v);
+			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}
 
@@ -207,9 +207,9 @@ mod tests {
 		let time_format = &ntime::Format::Timestamp(ntime::Precision::Nanoseconds);
 
 		let want = "{\"timestamp\":1776016599123000456,\"level\":\"warning\",\"message\":\"test JSON update ❤\u{fe0f}\",\"an_int\":123,\"a_float\":-4.56789e2,\"some_string\":\"hi there! \\u005co\\u002f\",\"nothing\":null,\"a_list\":[349834934,true],\"a_map\":{\"key #1\":false,\"key #2\":\"weee\"}}";
-		let mut out = IoWriter::new_bytes();
 
-		write(&mut out, time_format, time_key, &update);
-		assert_eq!(out.into_string().unwrap(), String::from(want));
+		let mut buf = MemWriter::new();
+		write(&mut buf, time_format, time_key, &update);
+		assert_eq!(buf.as_slice(), want.as_bytes());
 	}
 }

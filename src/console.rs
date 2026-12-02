@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use crate::constant::ENV_VAR_COLORTERM;
-use crate::write::IoWriter;
+use crate::write::Writer;
 
 pub enum Color {
 	Default,
@@ -117,16 +117,16 @@ impl Color {
 	}
 
 	#[inline]
-	pub fn write(&self, out: &mut IoWriter) {
+	pub fn write<W: Writer>(&self, out: &mut W) {
 		out.str(self.to_escape_str());
 	}
 
 	#[inline]
-	pub fn write_bg(&self, out: &mut IoWriter) {
+	pub fn write_bg<W: Writer>(&self, out: &mut W) {
 		out.str(self.to_bg_escape_str());
 	}
 
-	pub fn write_reset(out: &mut IoWriter) {
+	pub fn write_reset<W: Writer>(out: &mut W) {
 		Self::Default.write(out);
 		Self::Default.write_bg(out);
 	}

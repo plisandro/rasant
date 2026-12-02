@@ -13,7 +13,7 @@ use crate::format::compact;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::level::Level;
 use crate::sink::LogUpdate;
-use crate::write::IoWriter;
+use crate::write::Writer;
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::ColorCompact`].
 pub fn default_format_config() -> FormatterConfig {
@@ -24,8 +24,8 @@ pub fn default_format_config() -> FormatterConfig {
 	}
 }
 
-/// Serializes a [`Value`] for [`OutputFormat::ColorCompact`] into a [`IoWriter`].
-fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
+/// Serializes a [`Value`] for [`OutputFormat::ColorCompact`] into a [`Writer`].
+fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
 	compact::write_value(out, update, val)
 }
 
@@ -58,8 +58,8 @@ pub fn val_color(meta: Metadata) -> Color {
 	Color::White
 }
 
-/// Serializes a [`LogUpdate`] as [`OutputFormat::ColorCompact`] into a [`IoWriter`].
-pub fn write(out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
+/// Serializes a [`LogUpdate`] as [`OutputFormat::ColorCompact`] into a [`Writer`].
+pub fn write<W: Writer>(out: &mut W, time_format: &Format, update: &LogUpdate) {
 	// build output header: "timestamp level message"
 	out.str(Color::White.to_escape_str());
 	out.timestamp(update.when(), time_format);
@@ -90,9 +90,11 @@ pub fn write(out: &mut IoWriter, time_format: &Format, update: &LogUpdate) {
 mod tests {
 	use super::*;
 
+	use ntime::{Format, Precision, Timestamp};
+
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::console;
-	use ntime::{Format, Precision, Timestamp};
+	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_value() {
@@ -119,14 +121,14 @@ mod tests {
 			),
 		] {
 			let (v, want): (Value, &str) = tc;
-			let mut out = IoWriter::new_bytes();
+			let mut buf = MemWriter::new();
 
 			let when = Timestamp::now();
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			write_value(&mut out, &update, &v);
-			assert_eq!(out.into_string().unwrap(), want);
+			write_value(&mut buf, &update, &v);
+			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}
 
@@ -156,10 +158,10 @@ mod tests {
 			let (enable, want) = tc;
 
 			console::mocks::with_colorterm(enable, || {
-				let mut out = IoWriter::new_bytes();
+				let mut buf = MemWriter::new();
 
-				write(&mut out, time_format, &update);
-				assert_eq!(out.into_string().unwrap(), String::from(want));
+				write(&mut buf, time_format, &update);
+				assert_eq!(buf.as_slice(), want.as_bytes());
 			})
 		}
 	}

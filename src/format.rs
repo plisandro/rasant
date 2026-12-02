@@ -9,7 +9,7 @@ mod json;
 use crate::TimeFormat;
 use crate::constant::{ATTRIBUTE_KEY_TIME, ATTRIBUTE_KEY_TIMESTAMP};
 use crate::sink::LogUpdate;
-use crate::write::IoWriter;
+use crate::write::{MemWriter, Writer};
 
 /// Supported log output format for all [`sink`][crate::sink]s.
 #[derive(Clone, Debug, PartialEq)]
@@ -167,9 +167,9 @@ impl Formatter {
 		}
 	}
 
-	/// Writes a formatted [`LogUpdate`] into a [`io::Write`].
+	/// Writes a formatted [`LogUpdate`] into a [`Writer`].
 	#[inline]
-	pub fn write(&mut self, out: &mut IoWriter, update: &LogUpdate) {
+	pub fn write<T: Writer>(&mut self, out: &mut T, update: &LogUpdate) {
 		match self.format {
 			OutputFormat::Compact => compact::write(out, &self.time_format, update),
 			OutputFormat::ColorCompact => color_compact::write(out, &self.time_format, update),
@@ -182,21 +182,18 @@ impl Formatter {
 
 	/// Serializes a formatted [`LogUpdate`] into a [`u8`] [`Vec`]
 	pub fn as_bytes(&mut self, update: &LogUpdate) -> Vec<u8> {
-		let mut out = IoWriter::new_bytes();
+		let mut buf = MemWriter::new();
 
-		self.write(&mut out, update);
-		match out.into_bytes() {
-			Ok(bytes) => bytes,
-			Err(e) => panic!("failed to convert log update {update:?} to bytes: {e}"),
-		}
+		self.write(&mut buf, update);
+		buf.into_vec()
 	}
 
 	/// Serializes a formatted [`LogUpdate`] into a [`String`].
 	pub fn as_string(&mut self, update: &LogUpdate) -> String {
-		let mut out = IoWriter::new_bytes();
+		let mut buf = MemWriter::new();
 
-		self.write(&mut out, update);
-		match out.into_string() {
+		self.write(&mut buf, update);
+		match String::from_utf8(buf.into_vec()) {
 			Ok(s) => s,
 			Err(e) => panic!("failed to convert log update {update:?} to String: {e}"),
 		}
@@ -207,8 +204,8 @@ impl Formatter {
 		self.delimiter.as_slice()
 	}
 
-	/// Write the formatter's delimiter into a [`IoWriter`]
-	pub fn write_delimiter(&self, out: &mut IoWriter) {
+	/// Write the formatter's delimiter into a [`Writer`]
+	pub fn write_delimiter<T: Writer>(&self, out: &mut T) {
 		out.bytes(self.delimiter.as_slice())
 	}
 }

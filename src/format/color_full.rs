@@ -23,7 +23,7 @@ use crate::format::color_compact;
 use crate::format::compact;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::sink::{LogDepth, LogUpdate};
-use crate::write::IoWriter;
+use crate::write::Writer;
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::ColorFull`].
 pub fn default_format_config() -> FormatterConfig {
@@ -34,13 +34,13 @@ pub fn default_format_config() -> FormatterConfig {
 	}
 }
 
-/// Serializes a [`Value`] for [`OutputFormat::ColorFull`] into a [`IoWriter`].
-fn write_value(out: &mut IoWriter, update: &LogUpdate, val: &Value) {
+/// Serializes a [`Value`] for [`OutputFormat::ColorFull`] into a [`Writer`].
+fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
 	compact::write_value(out, update, val);
 }
 
-/// Serializes a key:[`Value`] attribute for [`OutputFormat::ColorFull] into a [`IoWriter`].
-fn write_attribute(out: &mut IoWriter, update: &LogUpdate, key: &str, val: &Value, meta: AttributeMetadata) {
+/// Serializes a key:[`Value`] attribute for [`OutputFormat::ColorFull`] into a [`Writer`].
+fn write_attribute<W: Writer>(out: &mut W, update: &LogUpdate, key: &str, val: &Value, meta: AttributeMetadata) {
 	out.space();
 	out.str(color_compact::key_color(meta).to_escape_str());
 	out.str(key);
@@ -59,7 +59,7 @@ fn depth_spacer_len(depth: LogDepth) -> usize {
 }
 
 // Write a spacer based on the [`LogDepth`] for a [`LogUpdate`].
-fn write_depth_spacer(out: &mut IoWriter, depth: LogDepth) {
+fn write_depth_spacer<W: Writer>(out: &mut W, depth: LogDepth) {
 	if depth <= FORMAT_FULL_MAX_DEPTH {
 		for _ in 0..depth {
 			out.str(FORMAT_FULL_DEPTH_SEPARATOR);
@@ -79,8 +79,8 @@ fn write_depth_spacer(out: &mut IoWriter, depth: LogDepth) {
 	}
 }
 
-/// Serializes a [`LogUpdate`] as [`OutputFormat::ColorFull`] into a [`IoWriter`].
-pub fn write(out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) {
+/// Serializes a [`LogUpdate`] as [`OutputFormat::ColorFull`] into a [`Writer`].
+pub fn write<W: Writer>(out: &mut W, delimiter: &Vec<u8>, time_format: &Format, update: &LogUpdate) {
 	// compute header length to properly align all log output lines
 	// "<time str> WARNING" + <depth spacer>
 	let header_len: usize = update.when().string_len_as(time_format) + 8 + depth_spacer_len(*update.depth());
@@ -132,10 +132,12 @@ pub fn write(out: &mut IoWriter, delimiter: &Vec<u8>, time_format: &Format, upda
 mod tests {
 	use super::*;
 
+	use ntime::{Format, Precision, Timestamp};
+
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::console;
 	use crate::level::Level;
-	use ntime::{Format, Precision, Timestamp};
+	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_value() {
@@ -161,14 +163,14 @@ mod tests {
 			),
 		] {
 			let (v, want): (Value, &str) = tc;
-			let mut out = IoWriter::new_bytes();
+			let mut buf = MemWriter::new();
 
 			let when = Timestamp::now();
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, &attrs));
 
-			write_value(&mut out, &update, &v);
-			assert_eq!(out.into_string().unwrap(), want);
+			write_value(&mut buf, &update, &v);
+			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}
 
@@ -232,10 +234,10 @@ mod tests {
 			console::mocks::with_colorterm(enable, || {
 				let delimiter: Vec<u8> = b"\n".to_vec();
 				let time_format = &Format::Timestamp(Precision::Nanoseconds);
-				let mut out = IoWriter::new_bytes();
+				let mut buf = MemWriter::new();
 
-				write(&mut out, &delimiter, time_format, &update);
-				assert_eq!(out.into_string().unwrap(), String::from(want));
+				write(&mut buf, &delimiter, time_format, &update);
+				assert_eq!(buf.as_slice(), want.as_bytes());
 			});
 		}
 	}

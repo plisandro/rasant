@@ -1,7 +1,5 @@
-/// String encoding and escaping logic.
-use std::io;
-
 use crate::constant::{UTF_8_CHAR_MAX_SIZE, UTF8_BOM};
+use crate::write::Writer;
 
 // worst case scenario is '\x{NN}' for non-ASCII characters.
 const CHAR_ESCAPE_BUFFER_SIZE: usize = 6 * UTF_8_CHAR_MAX_SIZE;
@@ -32,6 +30,7 @@ pub enum Mode {
 /// Returns true if the string requires escaping in _any_ [`Mode`]. This means that
 /// some corner cases (f.ex. control characters in UTF-8*) may be flagged as requiring
 /// escaping, but the only impact will be a slightly slower serialization down the line.
+#[inline]
 pub fn str_needs_escaping(s: &str) -> bool {
 	s.chars().any(|c| match c {
 		// check UTF-8 escaping. replicates the logic detailed in https://doc.rust-lang.org/std/primitive.char.html#method.escape_default.
@@ -48,6 +47,7 @@ pub fn str_needs_escaping(s: &str) -> bool {
 	})
 }
 
+#[inline(always)]
 pub fn char_encode<'f>(buf: &'f mut [u8], c: char, mode: &'f Mode) -> &'f [u8] {
 	match mode {
 		Mode::Utf8 => c.encode_utf8(buf).as_bytes(),
@@ -118,47 +118,45 @@ pub fn char_encode<'f>(buf: &'f mut [u8], c: char, mode: &'f Mode) -> &'f [u8] {
 	}
 }
 
-pub fn char_write<T: io::Write>(out: &mut T, c: char, mode: &Mode) -> io::Result<()> {
+#[inline]
+pub fn char_write<W: Writer>(out: &mut W, c: char, mode: &Mode) {
 	let mut buf: [u8; CHAR_ESCAPE_BUFFER_SIZE] = [0; CHAR_ESCAPE_BUFFER_SIZE];
 
-	out.write_all(char_encode(&mut buf, c, mode))?;
-	Ok(())
+	out.bytes(char_encode(&mut buf, c, mode));
 }
 
-pub fn str_write<T: io::Write>(out: &mut T, s: &str, mode: &Mode) -> io::Result<()> {
+#[inline]
+pub fn str_write<W: Writer>(out: &mut W, s: &str, mode: &Mode) {
 	match mode {
 		Mode::Utf8 => {
 			// `&str`s are UTF-8 encoded \o/
-			out.write_all(s.as_bytes())?;
+			out.str(s);
 		}
 		Mode::Utf8Bom => {
 			// UTF-8 encoded strings with a byte order mark
-			out.write_all(UTF8_BOM.as_slice())?;
-			out.write_all(s.as_bytes())?;
+			out.bytes(UTF8_BOM.as_slice());
+			out.str(s);
 		}
 		Mode::Utf8JournalDataValue => {
 			// Journald values are RLE; see https://systemd.io/JOURNAL_NATIVE_PROTOCOL for details.
 			// "\n{string length as little-endian u64}{utf8}"
-			out.write_all(b"\n")?;
-			out.write_all((s.len() as u64).to_le_bytes().as_slice())?;
-			out.write_all(s.as_bytes())?;
+			out.newline();
+			out.bytes((s.len() as u64).to_le_bytes().as_slice());
+			out.str(s);
 		}
 		_ => {
 			for c in s.chars() {
-				char_write(out, c, mode)?;
+				char_write(out, c, mode);
 			}
 		}
 	}
-
-	Ok(())
 }
 
-pub fn write_quoted_str<T: io::Write>(out: &mut T, s: &str, mode: &Mode) -> io::Result<()> {
-	out.write_all(b"\"")?;
-	str_write(out, s, mode)?;
-	out.write_all(b"\"")?;
-
-	Ok(())
+#[inline]
+pub fn write_quoted_str<W: Writer>(out: &mut W, s: &str, mode: &Mode) {
+	out.double_quote();
+	str_write(out, s, mode);
+	out.double_quote();
 }
 
 /* ----------------------- Tests ----------------------- */
@@ -166,6 +164,8 @@ pub fn write_quoted_str<T: io::Write>(out: &mut T, s: &str, mode: &Mode) -> io::
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	use crate::write::MemWriter;
 
 	#[test]
 	fn str_escaping() {
@@ -241,8 +241,8 @@ mod tests {
 		] {
 			let (s, mode, want): (&str, Mode, &[u8]) = tc;
 
-			let mut out: Vec<u8> = Vec::new();
-			assert!(str_write(&mut out, s, &mode).is_ok());
+			let mut out = MemWriter::new();
+			str_write(&mut out, s, &mode);
 			assert_eq!(out.as_slice(), want);
 		}
 	}

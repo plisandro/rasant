@@ -42,17 +42,20 @@
 //!   - [`SyslogFormat::Rfc5424Full`] is identical to [`SyslogFormat::Rfc5424`], but log
 //!     attributes are also serialized as text and appended to the log message.
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
-#[cfg(unix)]
-use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
-use crate::constant::{DEFAULT_CAPACITY, HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
-use crate::{encoding, sink};
-use ntime;
 use std::io;
 use std::io::{BufWriter, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 #[cfg(unix)]
 use std::os::unix::net::UnixDatagram;
+
+use ntime;
+
+use crate::attributes::{Scalar, StringIndexContainer, Value};
+#[cfg(unix)]
+use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
+use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
+use crate::write::{MemWriter, Writer};
+use crate::{encoding, sink};
 
 /// Supported syslog formats.
 #[derive(Debug, PartialEq, Clone)]
@@ -226,7 +229,7 @@ pub struct Syslog {
 	facility_mask: u16,
 	writer: SyslogWriter,
 	format: SyslogFormat,
-	output_buf: Vec<u8>,
+	buf: MemWriter,
 }
 
 impl Syslog {
@@ -236,7 +239,7 @@ impl Syslog {
 		let process_name = PROCESS_NAME.to_string();
 		let process_id = *PROCESS_ID;
 		let facility_mask = (conf.facility as u16) << 3;
-		let output_buf: Vec<u8> = Vec::with_capacity(DEFAULT_CAPACITY);
+		let buf = MemWriter::new();
 
 		match conf.server {
 			#[cfg(unix)]
@@ -259,7 +262,7 @@ impl Syslog {
 						facility_mask,
 						writer: SyslogWriter::Datagram(dg),
 						format: conf.format,
-						output_buf,
+						buf,
 					},
 				}
 			}
@@ -276,7 +279,7 @@ impl Syslog {
 						facility_mask,
 						writer: SyslogWriter::Datagram(dg),
 						format: conf.format,
-						output_buf,
+						buf,
 					},
 				}
 			}
@@ -295,7 +298,7 @@ impl Syslog {
 					facility_mask,
 					writer: SyslogWriter::Udp(sock, addr),
 					format: conf.format,
-					output_buf,
+					buf,
 				}
 			}
 			SyslogSocket::Tcp(addr) => {
@@ -314,7 +317,7 @@ impl Syslog {
 					facility_mask,
 					writer: SyslogWriter::TcpFramed(BufWriter::new(stream)),
 					format: conf.format,
-					output_buf,
+					buf,
 				}
 			}
 			SyslogSocket::TcpTransparent(addr) => {
@@ -333,7 +336,7 @@ impl Syslog {
 					facility_mask,
 					writer: SyslogWriter::TcpTransparent(BufWriter::new(stream)),
 					format: conf.format,
-					output_buf,
+					buf,
 				}
 			}
 			SyslogSocket::BlackHole() => Self {
@@ -344,28 +347,28 @@ impl Syslog {
 				facility_mask,
 				writer: SyslogWriter::BlackHole(),
 				format: conf.format,
-				output_buf,
+				buf,
 			},
 		}
 	}
 
 	// Serializes a [Scalar] as text into the write buffer for RFC 5424 messages.
-	fn write_buf_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) -> io::Result<()> {
-		let out = &mut self.output_buf;
+	fn write_buf_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+		let out = &mut self.buf;
 		match s {
 			// None's are serialized as empty strings.
-			Scalar::None => Ok(()),
-			Scalar::Bool(b) => write!(out, "{}", b),
+			Scalar::None => (),
+			Scalar::Bool(b) => out.bool(b),
 			Scalar::String(s, _) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8Rfc5424ParamValue),
 			Scalar::StringSlice(s, _) => encoding::str_write(out, s, &encoding::Mode::Utf8Rfc5424ParamValue),
 			Scalar::StringIndex(idx, _) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Rfc5424ParamValue),
-			Scalar::Int(i) => write!(out, "{}", i),
-			Scalar::LongInt(i) => write!(out, "{}", i),
-			Scalar::Size(s) => write!(out, "{}", s),
-			Scalar::Uint(i) => write!(out, "{}", i),
-			Scalar::LongUint(u) => write!(out, "{}", u),
-			Scalar::Usize(u) => write!(out, "{}", u),
-			Scalar::Float(f) => write!(out, "{}", f),
+			Scalar::Int(i) => out.dec_i64(i),
+			Scalar::LongInt(i) => out.dec_i128(i),
+			Scalar::Size(s) => out.dec_isize(s),
+			Scalar::Uint(u) => out.dec_u64(u),
+			Scalar::LongUint(u) => out.dec_u128(u),
+			Scalar::Usize(u) => out.dec_usize(u),
+			Scalar::Float(f) => out.dec_f64(f),
 		}
 	}
 
@@ -374,38 +377,38 @@ impl Syslog {
 		match v {
 			Value::Scalar(s) => {
 				// scalars are always encoded as strings: "scalar_value"
-				self.output_buf.write_all(b"\"")?;
-				self.write_buf_scalar_5424(container, s)?;
-				self.output_buf.write_all(b"\"")?;
+				self.buf.double_quote();
+				self.write_buf_scalar_5424(container, s);
+				self.buf.double_quote();
 			}
 			Value::List(ss) => {
-				// lists are encoded as a single string: "[\"val_1\", \"val_2\", ... \]".
+				// lists are encoded as a single string: "[\"val_1\", \"val_2\", ... ]".
 				// note the escaping on the final bracket!
-				self.output_buf.write_all(b"\"[")?;
+				self.buf.str("\"[");
 				for i in 0..ss.len() {
 					if i != 0 {
-						self.output_buf.write_all(b", ")?;
+						self.buf.str(", ");
 					}
-					self.output_buf.write_all(b"\\\"")?;
-					self.write_buf_scalar_5424(container, &ss[i])?;
-					self.output_buf.write_all(b"\\\"")?;
+					self.buf.str("\\\"");
+					self.write_buf_scalar_5424(container, &ss[i]);
+					self.buf.str("\\\"");
 				}
-				self.output_buf.write_all(b"\\]\"")?;
+				self.buf.str("\\]\"");
 			}
 			Value::Map(mkeys, mvals) => {
 				// maps are encoded as a single string: "{\"key_1\": \"val_1\", ... }"
-				self.output_buf.write_all(b"\"{")?;
+				self.buf.str("\"{");
 				for i in 0..mkeys.len() {
 					if i != 0 {
-						self.output_buf.write_all(b", ")?;
+						self.buf.str(", ");
 					}
-					self.output_buf.write_all(b"\\\"")?;
-					self.write_buf_scalar_5424(container, &mkeys[i])?;
-					self.output_buf.write_all(b"\\\": \\\"")?;
-					self.write_buf_scalar_5424(container, &mvals[i])?;
-					self.output_buf.write_all(b"\\\"")?;
+					self.buf.str("\\\"");
+					self.write_buf_scalar_5424(container, &mkeys[i]);
+					self.buf.str("\\\": \\\"");
+					self.write_buf_scalar_5424(container, &mvals[i]);
+					self.buf.str("\\\"");
 				}
-				self.output_buf.write_all(b"}\"")?;
+				self.buf.str("}\"");
 			}
 		}
 
@@ -415,17 +418,20 @@ impl Syslog {
 	// Serializes all attributes into the write buffer for RFC 5424 messages.
 	fn write_buf_attributes_5424(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
 		if update.no_attributes() {
-			self.output_buf.write_all(b"-")?;
+			self.buf.u8(b'-');
 			return Ok(());
 		}
 
 		// "[rasant@0 error=\"timeout reading from socket\" items=1120213 done=3493 extra=\"\\[1, 2, 3, 4, 5\\]\" more_extra=\"{{\\\"lala\\\": 1, \\\"lele\\\": 2}}\"]"
 		for (i, (key, val)) in update.attribute_iter().enumerate() {
-			write!(&mut self.output_buf, "[rasant@{i} ")?;
-			encoding::str_write(&mut self.output_buf, key, &encoding::Mode::Utf8)?;
-			self.output_buf.write_all(b"=")?;
+			self.buf.str("[rasant@");
+			self.buf.dec_usize(&i);
+			self.buf.space();
+
+			encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8);
+			self.buf.u8(b'=');
 			self.write_buf_value_5424(update, &val)?;
-			self.output_buf.write_all(b"]")?;
+			self.buf.u8(b']');
 		}
 
 		Ok(())
@@ -437,7 +443,10 @@ impl Syslog {
 	fn write_buf_attributes_text(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
 		// TODO: handle escaping?
 		for (key, val) in update.attribute_iter() {
-			write!(&mut self.output_buf, " {key}={val}")?;
+			self.buf.space();
+			self.buf.str(key);
+			self.buf.u8(b'=');
+			write!(self.buf, "{}", val).unwrap();
 		}
 
 		Ok(())
@@ -450,42 +459,51 @@ impl sink::Sink for Syslog {
 	}
 
 	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
-		self.output_buf.clear();
+		self.buf.clear();
+
 		match self.format {
 			SyslogFormat::Rfc5424 | SyslogFormat::Rfc5424Full => {
-				write!(&mut self.output_buf, "<{pri}>1 ", pri = self.facility_mask + update.level().syslog_severity())?;
-				update
-					.when()
-					.write(&mut self.output_buf, &ntime::Format::Rfc3339(ntime::Timezone::Utc, ntime::Precision::Nanoseconds))?;
-				write!(
-					self.output_buf,
-					" {hostname} {process_name} {process_id} - ",
-					hostname = self.hostname,
-					process_name = self.process_name,
-					process_id = self.process_id
-				)?;
+				self.buf.u8(b'<');
+				self.buf.dec_u64(&((self.facility_mask + update.level().syslog_severity()) as u64));
+				self.buf.str(">1 ");
+
+				update.when().write(&mut self.buf, &ntime::Format::Rfc3339(ntime::Timezone::Utc, ntime::Precision::Nanoseconds))?;
+
+				self.buf.space();
+				self.buf.string(&self.hostname);
+				self.buf.space();
+				self.buf.string(&self.process_name);
+				self.buf.space();
+				self.buf.dec_u64(&(self.process_id as u64));
+				self.buf.str(" - ");
+
 				self.write_buf_attributes_5424(update)?;
-				self.output_buf.write_all(b" ")?;
-				encoding::str_write(&mut self.output_buf, update.message(), &encoding::Mode::Utf8Bom)?;
+				self.buf.space();
+
+				encoding::str_write(&mut self.buf, update.message(), &encoding::Mode::Utf8Bom);
 				if self.format == SyslogFormat::Rfc5424Full {
 					self.write_buf_attributes_text(update)?;
 				}
 			}
 			SyslogFormat::Rfc3164 => {
-				write!(&mut self.output_buf, "<{pri}>", pri = self.facility_mask + update.level().syslog_severity())?;
-				update.when().write(&mut self.output_buf, &ntime::Format::Rfc3164(ntime::Timezone::Local))?;
-				write!(
-					self.output_buf,
-					" {process_name}[{process_id}]: {message}",
-					process_name = self.process_name,
-					process_id = self.process_id,
-					message = update.message(),
-				)?;
+				self.buf.u8(b'<');
+				self.buf.dec_u64(&((self.facility_mask + update.level().syslog_severity()) as u64));
+				self.buf.u8(b'>');
+
+				update.when().write(&mut self.buf, &ntime::Format::Rfc3164(ntime::Timezone::Local))?;
+
+				self.buf.space();
+				self.buf.string(&self.process_name);
+				self.buf.u8(b'[');
+				self.buf.dec_u64(&(self.process_id as u64));
+				self.buf.str("]: ");
+				self.buf.str(update.message());
+
 				self.write_buf_attributes_text(update)?;
 			}
 		}
 
-		self.writer.write_all(&self.output_buf)?;
+		self.writer.write_all(self.buf.as_slice())?;
 		Ok(())
 	}
 
@@ -575,7 +593,7 @@ mod tests {
 			sink.hostname = "localhost".into();
 			assert!(sink.log(&update).is_ok());
 
-			let got = str::from_utf8(&sink.output_buf).unwrap();
+			let got = str::from_utf8(sink.buf.as_slice()).unwrap();
 
 			assert_eq!(got, want);
 		}
