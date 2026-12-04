@@ -6,7 +6,6 @@ use std::path;
 use std::string;
 use std::thread;
 
-use crate::encoding;
 use crate::level::Level;
 
 /// [Scalar] definitions for all log operations.
@@ -17,13 +16,13 @@ pub enum Scalar {
 	None,
 	/// A [`bool`]ean.
 	Bool(bool),
-	/// An owned [`String`], and whether it has characters which need escaping.
+	/// An owned [`String`].
 	/// This type is used for ingestion only. Attribute maps will never yield it.
-	String(string::String, bool),
-	/// A static [`&`str`]ing, and whether it has characters which need escaping.
-	StringSlice(&'static str, bool),
-	/// An indexed string, stored in an attribute map, and whether it has characters which need escaping.
-	StringIndex(usize, bool),
+	String(string::String),
+	/// A static [`&`str`]ing.
+	StringSlice(&'static str),
+	/// An indexed string, stored in an attribute map.
+	StringIndex(usize),
 	/// An integer, internally stored as a [`i64`].
 	Int(i64),
 	/// A long integer, internally stored as a [`i128`].
@@ -52,15 +51,9 @@ impl fmt::Display for Scalar {
 		match &self {
 			Self::None => write!(f, "<none>"),
 			Self::Bool(b) => write!(f, "{}", b),
-			Scalar::String(s, escape) => match *escape {
-				false => write!(f, "\"{}\"", s),
-				true => write!(f, "\"{}\"", s.as_str().escape_default()),
-			},
-			Scalar::StringSlice(s, escape) => match *escape {
-				false => write!(f, "\"{}\"", s),
-				true => write!(f, "\"{}\"", s.escape_default()),
-			},
-			Scalar::StringIndex(idx, escape) => write!(f, "<indexed str #{idx}, {}>", if *escape { "escaped" } else { "non-escaped" }),
+			Scalar::String(s) => write!(f, "\"{}\"", s.as_str().escape_default()),
+			Scalar::StringSlice(s) => write!(f, "\"{}\"", s.escape_default()),
+			Scalar::StringIndex(idx) => write!(f, "<indexed str #{idx}>"),
 			Self::Int(i) => write!(f, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -90,9 +83,9 @@ impl<'i> Scalar {
 		match self {
 			Self::None => write!(out, "<none>"),
 			Self::Bool(b) => write!(out, "{}", b),
-			Scalar::String(s, _) => write!(out, "{}", s),
-			Scalar::StringSlice(s, _) => write!(out, "{}", s),
-			Scalar::StringIndex(idx, _) => write!(out, "{}", container.str_by_idx(*idx)),
+			Scalar::String(s) => write!(out, "{}", s),
+			Scalar::StringSlice(s) => write!(out, "{}", s),
+			Scalar::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
 			Self::Int(i) => write!(out, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -118,18 +111,9 @@ impl<'i> Scalar {
 	/// Writes a string representation of a [`Scalar`] into an [`fmt::Write`].
 	pub fn write_fmt<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
 		match self {
-			Scalar::String(s, escape) => match *escape {
-				false => write!(out, "\"{}\"", s),
-				true => write!(out, "\"{}\"", s.as_str().escape_default()),
-			},
-			Scalar::StringSlice(s, escape) => match *escape {
-				false => write!(out, "\"{}\"", s),
-				true => write!(out, "\"{}\"", s.escape_default()),
-			},
-			Scalar::StringIndex(idx, escape) => match *escape {
-				false => write!(out, "\"{}\"", container.str_by_idx(*idx)),
-				true => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
-			},
+			Scalar::String(s) => write!(out, "\"{}\"", s.as_str().escape_default()),
+			Scalar::StringSlice(s) => write!(out, "\"{}\"", s.escape_default()),
+			Scalar::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
 			_ => self.write_fmt_raw(out, container),
 		}
 	}
@@ -216,38 +200,32 @@ cast_type_to_scalar!(f64, Self::Float);
 
 impl From<char> for Scalar {
 	fn from(c: char) -> Self {
-		let s = c.to_string();
-		let escaped = encoding::str_needs_escaping(s.as_str());
-		Self::String(s, escaped)
+		Self::String(c.to_string())
 	}
 }
 
 impl From<&char> for Scalar {
 	fn from(c: &char) -> Self {
-		let s = c.to_string();
-		let escaped = encoding::str_needs_escaping(s.as_str());
-		Self::String(s, escaped)
+		Self::String(c.to_string())
 	}
 }
 
 // Complex data types
 impl From<String> for Scalar {
 	fn from(s: String) -> Self {
-		let escaped = encoding::str_needs_escaping(s.as_str());
-		Self::String(s, escaped)
+		Self::String(s)
 	}
 }
 
 impl From<&String> for Scalar {
 	fn from(s: &String) -> Self {
-		let escaped = encoding::str_needs_escaping(s.as_str());
-		Self::String(s.clone(), escaped)
+		Self::String(s.clone())
 	}
 }
 
 impl From<&'static str> for Scalar {
 	fn from(s: &'static str) -> Self {
-		Self::StringSlice(s, encoding::str_needs_escaping(s))
+		Self::StringSlice(s)
 	}
 }
 
@@ -441,11 +419,11 @@ mod tests {
 	fn from_string() {
 		assert_eq!(Scalar::from(None::<&str>), Scalar::None);
 		assert_eq!(Scalar::from(None::<String>), Scalar::None);
-		assert_eq!(Scalar::from("lalala"), Scalar::StringSlice("lalala", false));
-		assert_eq!(Scalar::from("declaró\nen\tcontra"), Scalar::StringSlice("declaró\nen\tcontra", true));
-		assert_eq!(Scalar::from(String::from("lalala")), Scalar::String(String::from("lalala"), false));
-		assert_eq!(Scalar::from(&String::from("lololo")), Scalar::String(String::from("lololo"), false));
-		assert_eq!(Scalar::from(String::from("declaró\nen\tcontra")), Scalar::String(String::from("declaró\nen\tcontra"), true));
+		assert_eq!(Scalar::from("lalala"), Scalar::StringSlice("lalala"));
+		assert_eq!(Scalar::from("declaró\nen\tcontra"), Scalar::StringSlice("declaró\nen\tcontra"));
+		assert_eq!(Scalar::from(String::from("lalala")), Scalar::String(String::from("lalala")));
+		assert_eq!(Scalar::from(&String::from("lololo")), Scalar::String(String::from("lololo")));
+		assert_eq!(Scalar::from(String::from("declaró\nen\tcontra")), Scalar::String(String::from("declaró\nen\tcontra")));
 	}
 
 	#[test]
@@ -512,15 +490,15 @@ mod tests {
 		assert_eq!(Scalar::from(&(789.012_f64)), Scalar::Float(789.012));
 
 		assert_eq!(Scalar::from(None::<char>), Scalar::None);
-		assert_eq!(Scalar::from('💯'), Scalar::String(String::from("💯"), true));
-		assert_eq!(Scalar::from(&'💯'), Scalar::String(String::from("💯"), true));
+		assert_eq!(Scalar::from('💯'), Scalar::String(String::from("💯")));
+		assert_eq!(Scalar::from(&'💯'), Scalar::String(String::from("💯")));
 	}
 
 	#[test]
 	fn from_option() {
 		assert_eq!(Scalar::from(None::<bool>), Scalar::None);
 		assert_eq!(Scalar::from(&None::<u32>), Scalar::None);
-		assert_eq!(Scalar::from(Some(String::from("abcd 1234"))), Scalar::String(String::from("abcd 1234"), false));
+		assert_eq!(Scalar::from(Some(String::from("abcd 1234"))), Scalar::String(String::from("abcd 1234")));
 		assert_eq!(Scalar::from(&Some(true)), Scalar::Bool(true));
 	}
 
@@ -540,46 +518,46 @@ mod tests {
 		let ip6 = net::Ipv6Addr::new(0x1020, 0x3040, 0x5060, 0x7080, 0x90A0, 0xB0C0, 0xD0E0, 0xF00D);
 
 		assert_eq!(Scalar::from(None::<&net::Ipv4Addr>), Scalar::None);
-		assert_eq!(Scalar::from(&ip4), Scalar::String(String::from("12.34.56.78"), false));
+		assert_eq!(Scalar::from(&ip4), Scalar::String(String::from("12.34.56.78")));
 		assert_eq!(Scalar::from(None::<&net::Ipv6Addr>), Scalar::None);
-		assert_eq!(Scalar::from(&ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d"), false));
+		assert_eq!(Scalar::from(&ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
 		assert_eq!(Scalar::from(None::<&net::IpAddr>), Scalar::None);
-		assert_eq!(Scalar::from(&net::IpAddr::V4(ip4)), Scalar::String(String::from("12.34.56.78"), false));
-		assert_eq!(Scalar::from(&net::IpAddr::V6(ip6)), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d"), false));
-		assert_eq!(Scalar::from(ip4), Scalar::String(String::from("12.34.56.78"), false));
-		assert_eq!(Scalar::from(ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d"), false));
+		assert_eq!(Scalar::from(&net::IpAddr::V4(ip4)), Scalar::String(String::from("12.34.56.78")));
+		assert_eq!(Scalar::from(&net::IpAddr::V6(ip6)), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
+		assert_eq!(Scalar::from(ip4), Scalar::String(String::from("12.34.56.78")));
+		assert_eq!(Scalar::from(ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
 
 		let addr4 = net::SocketAddrV4::new(net::Ipv4Addr::new(12, 34, 56, 78), 7777);
 		let addr6 = net::SocketAddrV6::new(net::Ipv6Addr::new(0x1020, 0x3040, 0x5060, 0x7080, 0x90A0, 0xB0C0, 0xD0E0, 0xF00D), 8888, 1, 2);
 
 		assert_eq!(Scalar::from(None::<&net::SocketAddrV4>), Scalar::None);
-		assert_eq!(Scalar::from(&addr4), Scalar::String(String::from("12.34.56.78:7777"), false));
+		assert_eq!(Scalar::from(&addr4), Scalar::String(String::from("12.34.56.78:7777")));
 		assert_eq!(Scalar::from(None::<&net::SocketAddrV4>), Scalar::None);
-		assert_eq!(Scalar::from(&addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888"), false));
+		assert_eq!(Scalar::from(&addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888")));
 		assert_eq!(Scalar::from(None::<&net::SocketAddr>), Scalar::None);
-		assert_eq!(Scalar::from(&net::SocketAddr::V4(addr4)), Scalar::String(String::from("12.34.56.78:7777"), false));
+		assert_eq!(Scalar::from(&net::SocketAddr::V4(addr4)), Scalar::String(String::from("12.34.56.78:7777")));
 		assert_eq!(
 			Scalar::from(&net::SocketAddr::V6(addr6)),
-			Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888"), false)
+			Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888"))
 		);
-		assert_eq!(Scalar::from(addr4), Scalar::String(String::from("12.34.56.78:7777"), false));
-		assert_eq!(Scalar::from(addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888"), false));
+		assert_eq!(Scalar::from(addr4), Scalar::String(String::from("12.34.56.78:7777")));
+		assert_eq!(Scalar::from(addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888")));
 	}
 
 	#[test]
 	fn from_os_string() {
 		assert_eq!(Scalar::from(None::<&ffi::OsStr>), Scalar::None);
-		assert_eq!(Scalar::from(ffi::OsStr::new("a OS string ref")), Scalar::String(String::from("a OS string ref"), false));
+		assert_eq!(Scalar::from(ffi::OsStr::new("a OS string ref")), Scalar::String(String::from("a OS string ref")));
 		assert_eq!(Scalar::from(None::<&ffi::OsString>), Scalar::None);
-		assert_eq!(Scalar::from(&ffi::OsString::from("an owned OS string")), Scalar::String(String::from("an owned OS string"), false));
+		assert_eq!(Scalar::from(&ffi::OsString::from("an owned OS string")), Scalar::String(String::from("an owned OS string")));
 	}
 
 	#[test]
 	fn from_path() {
 		assert_eq!(Scalar::from(None::<&path::Path>), Scalar::None);
-		assert_eq!(Scalar::from(path::Path::new("/random/path")), Scalar::String(String::from("/random/path"), false));
+		assert_eq!(Scalar::from(path::Path::new("/random/path")), Scalar::String(String::from("/random/path")));
 		assert_eq!(Scalar::from(None::<&path::PathBuf>), Scalar::None);
-		assert_eq!(Scalar::from(&path::PathBuf::from("/random/path/buf")), Scalar::String(String::from("/random/path/buf"), false));
+		assert_eq!(Scalar::from(&path::PathBuf::from("/random/path/buf")), Scalar::String(String::from("/random/path/buf")));
 	}
 
 	#[test]
@@ -588,18 +566,13 @@ mod tests {
 			(Scalar::None, "<none>"),
 			(Scalar::Bool(true), "true"),
 			(Scalar::Bool(false), "false"),
-			(Scalar::String(String::from(""), false), "\"\""),
-			(Scalar::String(String::from("abcd 1234"), false), "\"abcd 1234\""),
-			(Scalar::String(String::from("abcd 1234"), true), "\"abcd 1234\""),
-			(Scalar::String(String::from("declaró\nen\tcontra"), false), "\"declaró\nen\tcontra\""),
-			(Scalar::String(String::from("declaró\nen\tcontra"), true), "\"declar\\u{f3}\\nen\\tcontra\""),
-			(Scalar::StringSlice("", false), "\"\""),
-			(Scalar::StringSlice("abcd 1234", false), "\"abcd 1234\""),
-			(Scalar::StringSlice("abcd 1234", true), "\"abcd 1234\""),
-			(Scalar::StringSlice("declaró\nen\tcontra", false), "\"declaró\nen\tcontra\""),
-			(Scalar::StringSlice("declaró\nen\tcontra", true), "\"declar\\u{f3}\\nen\\tcontra\""),
-			(Scalar::StringIndex(123, false), "<indexed str #123, non-escaped>"),
-			(Scalar::StringIndex(456, true), "<indexed str #456, escaped>"),
+			(Scalar::String(String::from("")), "\"\""),
+			(Scalar::String(String::from("abcd 1234")), "\"abcd 1234\""),
+			(Scalar::String(String::from("declaró\nen\tcontra")), "\"declar\\u{f3}\\nen\\tcontra\""),
+			(Scalar::StringSlice(""), "\"\""),
+			(Scalar::StringSlice("abcd 1234"), "\"abcd 1234\""),
+			(Scalar::StringSlice("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\""),
+			(Scalar::StringIndex(456), "<indexed str #456>"),
 			(Scalar::Int(-123), "-123"),
 			(Scalar::Int(456), "456"),
 			(Scalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87"),
@@ -624,16 +597,12 @@ mod tests {
 			(Scalar::None, "<none>", "<none>"),
 			(Scalar::Bool(true), "true", "true"),
 			(Scalar::Bool(false), "false", "false"),
-			(Scalar::String(String::from(""), false), "\"\"", ""),
-			(Scalar::String(String::from("abcd 1234"), false), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::String(String::from("abcd 1234"), true), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::String(String::from("declaró\nen\tcontra"), false), "\"declaró\nen\tcontra\"", "declaró\nen\tcontra"),
-			(Scalar::String(String::from("declaró\nen\tcontra"), true), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
-			(Scalar::StringSlice("", false), "\"\"", ""),
-			(Scalar::StringSlice("abcd 1234", false), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::StringSlice("abcd 1234", true), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::StringSlice("declaró\nen\tcontra", false), "\"declaró\nen\tcontra\"", "declaró\nen\tcontra"),
-			(Scalar::StringSlice("declaró\nen\tcontra", true), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(Scalar::String(String::from("")), "\"\"", ""),
+			(Scalar::String(String::from("abcd 1234")), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::String(String::from("declaró\nen\tcontra")), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(Scalar::StringSlice(""), "\"\"", ""),
+			(Scalar::StringSlice("abcd 1234"), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::StringSlice("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
 			(Scalar::Int(-123), "-123", "-123"),
 			(Scalar::Int(456), "456", "456"),
 			(Scalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87", "-0x2bdc545d6b4b87"),

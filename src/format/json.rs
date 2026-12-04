@@ -26,9 +26,9 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("null"),
 		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s, escape) => encoding::write_quoted_str(out, s.as_str(), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
-		Scalar::StringSlice(s, escape) => encoding::write_quoted_str(out, s, if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
-		Scalar::StringIndex(idx, escape) => encoding::write_quoted_str(out, update.str_by_idx(*idx), if *escape { &encoding::Mode::Rfc8259 } else { &encoding::Mode::Utf8 }),
+		Scalar::String(s) => encoding::write_quoted_str(out, s.as_str(), &encoding::Mode::Rfc8259),
+		Scalar::StringSlice(s) => encoding::write_quoted_str(out, s, &encoding::Mode::Rfc8259),
+		Scalar::StringIndex(idx) => encoding::write_quoted_str(out, update.str_by_idx(*idx), &encoding::Mode::Rfc8259),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.dec_i128(i),
 		Scalar::Size(s) => out.dec_isize(s),

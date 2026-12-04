@@ -25,28 +25,6 @@ pub enum Mode {
 	Rfc8259,
 }
 
-/// Evaluates whether a [`&str`] needs string escaping.
-///
-/// Returns true if the string requires escaping in _any_ [`Mode`]. This means that
-/// some corner cases (f.ex. control characters in UTF-8*) may be flagged as requiring
-/// escaping, but the only impact will be a slightly slower serialization down the line.
-#[inline]
-pub fn str_needs_escaping(s: &str) -> bool {
-	s.chars().any(|c| match c {
-		// check UTF-8 escaping. replicates the logic detailed in https://doc.rust-lang.org/std/primitive.char.html#method.escape_default.
-		// unfortunately, the std lib offers no methods to evaluate escaping for individual chars without iterators :'(
-		'\t' => true,
-		'\r' => true,
-		'\n' => true,
-		'\'' => true,
-		'"' => true,
-		// JSON-specific.
-		'\\' => true,
-		// non-ASCII (UTF-8) and control (JSON) characters also need escaping.
-		_ => !c.is_ascii() || c.is_control(),
-	})
-}
-
 #[inline(always)]
 pub fn char_encode<'f>(buf: &'f mut [u8], c: char, mode: &'f Mode) -> &'f [u8] {
 	match mode {
@@ -166,15 +144,6 @@ mod tests {
 	use super::*;
 
 	use crate::write::MemWriter;
-
-	#[test]
-	fn str_escaping() {
-		assert!(!str_needs_escaping(""));
-		assert!(!str_needs_escaping("abcd 1234"));
-		assert!(str_needs_escaping("declaró\nen\tcontra"));
-		assert!(str_needs_escaping("so pretty ❤"));
-		assert!(str_needs_escaping("this shouldn'd\x08t break JSON"));
-	}
 
 	#[test]
 	fn char_encoding() {

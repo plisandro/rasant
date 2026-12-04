@@ -96,9 +96,9 @@ impl Journald {
 		match s {
 			Scalar::None => out.str("<none>"),
 			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s, _) => encoding::write_quoted_str(out, s.as_str(), &encoding::Mode::Utf8Escaped),
-			Scalar::StringSlice(s, _) => encoding::write_quoted_str(out, s, &encoding::Mode::Utf8Escaped),
-			Scalar::StringIndex(idx, _) => encoding::write_quoted_str(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Escaped),
+			Scalar::String(s) => encoding::write_quoted_str(out, s.as_str(), &encoding::Mode::Utf8Escaped),
+			Scalar::StringSlice(s) => encoding::write_quoted_str(out, s, &encoding::Mode::Utf8Escaped),
+			Scalar::StringIndex(idx) => encoding::write_quoted_str(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Escaped),
 			Scalar::Int(i) => out.dec_i64(i),
 			Scalar::LongInt(i) => out.hex_i128(i),
 			Scalar::Size(i) => out.hex_isize(i),
@@ -119,9 +119,9 @@ impl Journald {
 				out.u8(b'=');
 				out.bool(b);
 			}
-			Scalar::String(s, _) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8JournalDataValue),
-			Scalar::StringSlice(s, _) => encoding::str_write(out, s, &encoding::Mode::Utf8JournalDataValue),
-			Scalar::StringIndex(idx, _) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8JournalDataValue),
+			Scalar::String(s) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8JournalDataValue),
+			Scalar::StringSlice(s) => encoding::str_write(out, s, &encoding::Mode::Utf8JournalDataValue),
+			Scalar::StringIndex(idx) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8JournalDataValue),
 			Scalar::Int(i) => {
 				out.u8(b'=');
 				out.dec_i64(i);

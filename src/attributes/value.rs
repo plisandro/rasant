@@ -206,13 +206,10 @@ mod tests {
 	#[test]
 	fn from_scalar() {
 		assert_eq!(Value::from(true), Value::Scalar(Scalar::Bool(true)));
-		assert_eq!(Value::from("lalala"), Value::Scalar(Scalar::StringSlice("lalala", false)));
-		assert_eq!(Value::from("declaró\nen\tcontra"), Value::Scalar(Scalar::StringSlice("declaró\nen\tcontra", true)));
-		assert_eq!(Value::from(String::from("lalala")), Value::Scalar(Scalar::String(String::from("lalala"), false)));
-		assert_eq!(
-			Value::from(String::from("declaró\nen\tcontra")),
-			Value::Scalar(Scalar::String(String::from("declaró\nen\tcontra"), true))
-		);
+		assert_eq!(Value::from("lalala"), Value::Scalar(Scalar::StringSlice("lalala")));
+		assert_eq!(Value::from("declaró\nen\tcontra"), Value::Scalar(Scalar::StringSlice("declaró\nen\tcontra")));
+		assert_eq!(Value::from(String::from("lalala")), Value::Scalar(Scalar::String(String::from("lalala"))));
+		assert_eq!(Value::from(String::from("declaró\nen\tcontra")), Value::Scalar(Scalar::String(String::from("declaró\nen\tcontra"))));
 		assert_eq!(Value::from(-12_i8), Value::Scalar(Scalar::Int(-12)));
 		assert_eq!(Value::from(345_i16), Value::Scalar(Scalar::Int(345)));
 		assert_eq!(Value::from(-678_i32), Value::Scalar(Scalar::Int(-678)));

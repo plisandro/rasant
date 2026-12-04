@@ -244,7 +244,7 @@ impl Map {
 			}
 		});
 		self.scalar_pool.iter_mut().for_each(|mut v| {
-			if let Scalar::StringIndex(idx, _) = &mut v {
+			if let Scalar::StringIndex(idx) = &mut v {
 				if *idx != 0 && *idx >= del_idx {
 					*idx -= 1
 				}
@@ -253,9 +253,9 @@ impl Map {
 	}
 
 	fn scalar_convert_to_pooled(&mut self, sc: &Scalar) -> Scalar {
-		if let Scalar::String(s, needs_escaping) = sc {
+		if let Scalar::String(s) = sc {
 			let idx = self.string_pool_add(s);
-			return Scalar::StringIndex(idx, *needs_escaping);
+			return Scalar::StringIndex(idx);
 		}
 
 		sc.clone()
@@ -263,7 +263,7 @@ impl Map {
 
 	fn scalar_pool_delete_strings(&mut self, start: usize, end: usize) {
 		for i in start..end {
-			if let Scalar::StringIndex(idx, _) = &self.scalar_pool[i] {
+			if let Scalar::StringIndex(idx) = &self.scalar_pool[i] {
 				self.string_pool_remove(*idx);
 			}
 		}

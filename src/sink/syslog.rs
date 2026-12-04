@@ -359,9 +359,9 @@ impl Syslog {
 			// None's are serialized as empty strings.
 			Scalar::None => (),
 			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s, _) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8Rfc5424ParamValue),
-			Scalar::StringSlice(s, _) => encoding::str_write(out, s, &encoding::Mode::Utf8Rfc5424ParamValue),
-			Scalar::StringIndex(idx, _) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Rfc5424ParamValue),
+			Scalar::String(s) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8Rfc5424ParamValue),
+			Scalar::StringSlice(s) => encoding::str_write(out, s, &encoding::Mode::Utf8Rfc5424ParamValue),
+			Scalar::StringIndex(idx) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Rfc5424ParamValue),
 			Scalar::Int(i) => out.dec_i64(i),
 			Scalar::LongInt(i) => out.dec_i128(i),
 			Scalar::Size(s) => out.dec_isize(s),

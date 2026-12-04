@@ -168,9 +168,9 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => write_null(out),
 		Scalar::Bool(b) => write_bool(out, *b),
-		Scalar::String(s, _) => write_string(out, s.as_str()),
-		Scalar::StringSlice(s, _) => write_string(out, s),
-		Scalar::StringIndex(i, _) => write_string(out, update.str_by_idx(*i)),
+		Scalar::String(s) => write_string(out, s.as_str()),
+		Scalar::StringSlice(s) => write_string(out, s),
+		Scalar::StringIndex(i) => write_string(out, update.str_by_idx(*i)),
 		Scalar::Int(i) => write_i64(out, *i),
 		Scalar::LongInt(i) => write_i128(out, *i),
 		Scalar::Size(s) => write_i128(out, *s as i128),
