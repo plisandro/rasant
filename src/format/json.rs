@@ -26,9 +26,9 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("null"),
 		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s) => encoding::write_quoted_str(out, s.as_str(), &encoding::Mode::Rfc8259),
-		Scalar::StringSlice(s) => encoding::write_quoted_str(out, s, &encoding::Mode::Rfc8259),
-		Scalar::StringIndex(idx) => encoding::write_quoted_str(out, update.str_by_idx(*idx), &encoding::Mode::Rfc8259),
+		Scalar::String(s) => encoding::str_write_quoted(out, s.as_str(), &encoding::Mode::Rfc8259),
+		Scalar::StringSlice(s) => encoding::str_write_quoted(out, s, &encoding::Mode::Rfc8259),
+		Scalar::StringIndex(idx) => encoding::str_write_quoted(out, update.str_by_idx(*idx), &encoding::Mode::Rfc8259),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.dec_i128(i),
 		Scalar::Size(s) => out.dec_isize(s),
@@ -96,7 +96,7 @@ pub fn write<W: Writer>(out: &mut W, time_format: &Format, time_key: &str, updat
 	out.str("\",\"");
 	out.str(ATTRIBUTE_KEY_MESSAGE);
 	out.str("\":");
-	encoding::write_quoted_str(out, update.message(), &encoding::Mode::Rfc8259);
+	encoding::str_write_quoted(out, update.message(), &encoding::Mode::Rfc8259);
 
 	// append fields
 	for (key, val) in update.attribute_iter() {
@@ -127,7 +127,7 @@ mod tests {
 			(Scalar::from(true), "true"),
 			(Scalar::from(""), "\"\""),
 			(Scalar::from("abcd 1234"), "\"abcd 1234\""),
-			(Scalar::from("quizás\n\"lala\""), "\"quizás\\u000a\\u0022lala\\u0022\""),
+			(Scalar::from("quizás\n\"lala\""), "\"quizás\\n\\\"lala\\\"\""),
 			(Scalar::from(-123), "-123"),
 			(Scalar::from(-12345678901234567_i128), "-12345678901234567"),
 			(Scalar::from(89801234567890123_i128), "89801234567890123"),
@@ -206,7 +206,7 @@ mod tests {
 		let time_key: &str = "timestamp";
 		let time_format = &ntime::Format::Timestamp(ntime::Precision::Nanoseconds);
 
-		let want = "{\"timestamp\":1776016599123000456,\"level\":\"warning\",\"message\":\"test JSON update ❤\u{fe0f}\",\"an_int\":123,\"a_float\":-4.56789e2,\"some_string\":\"hi there! \\u005co\\u002f\",\"nothing\":null,\"a_list\":[349834934,true],\"a_map\":{\"key #1\":false,\"key #2\":\"weee\"}}";
+		let want = "{\"timestamp\":1776016599123000456,\"level\":\"warning\",\"message\":\"test JSON update ❤\u{fe0f}\",\"an_int\":123,\"a_float\":-4.56789e2,\"some_string\":\"hi there! \\\\o/\",\"nothing\":null,\"a_list\":[349834934,true],\"a_map\":{\"key #1\":false,\"key #2\":\"weee\"}}";
 
 		let mut buf = MemWriter::new();
 		write(&mut buf, time_format, time_key, &update);

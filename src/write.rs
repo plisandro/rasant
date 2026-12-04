@@ -99,6 +99,14 @@ pub trait Writer {
 		self.bytes(s.as_bytes())
 	}
 
+	/*
+	/// Writes and escaped [`&str`] into the output.
+	#[inline]
+	fn str_escaped(&mut self, s: &str, mode: &encoding::Mode) {
+		encoding::str_write(self, s, mode);
+	}
+	*/
+
 	/// Writes a right-padded [`&str`] into the output.
 	#[inline]
 	fn str_right_padded(&mut self, s: &str, pad: u8, width: usize) {
