@@ -369,6 +369,9 @@ impl Writer for MemWriter {
 	}
 }
 
+// Allow methods currently used only on Unix-specific sinks (journald/syslog), which would
+// otherwise break non-Windows builds.
+#[allow(dead_code)]
 impl MemWriter {
 	/// Initializes a [`MemWriter`].
 	pub fn new() -> Self {
