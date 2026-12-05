@@ -54,8 +54,8 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 #[cfg(unix)]
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
-use crate::write::{MemWriter, Writer};
-use crate::{encoding, sink};
+use crate::sink;
+use crate::write::{Encoding, MemWriter, Writer};
 
 /// Supported syslog formats.
 #[derive(Debug, PartialEq, Clone)]
@@ -359,9 +359,9 @@ impl Syslog {
 			// None's are serialized as empty strings.
 			Scalar::None => (),
 			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8Rfc5424ParamValue),
-			Scalar::StringSlice(s) => encoding::str_write(out, s, &encoding::Mode::Utf8Rfc5424ParamValue),
-			Scalar::StringIndex(idx) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Rfc5424ParamValue),
+			Scalar::String(s) => out.str_escaped(s.as_str(), &Encoding::Utf8Rfc5424ParamValue),
+			Scalar::StringSlice(s) => out.str_escaped(s, &Encoding::Utf8Rfc5424ParamValue),
+			Scalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
 			Scalar::Int(i) => out.dec_i64(i),
 			Scalar::LongInt(i) => out.dec_i128(i),
 			Scalar::Size(s) => out.dec_isize(s),
@@ -427,8 +427,7 @@ impl Syslog {
 			self.buf.str("[rasant@");
 			self.buf.dec_usize(&i);
 			self.buf.space();
-
-			encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8);
+			self.buf.str(key);
 			self.buf.u8(b'=');
 			self.write_buf_value_5424(update, &val)?;
 			self.buf.u8(b']');
@@ -480,7 +479,7 @@ impl sink::Sink for Syslog {
 				self.write_buf_attributes_5424(update)?;
 				self.buf.space();
 
-				encoding::str_write(&mut self.buf, update.message(), &encoding::Mode::Utf8Bom);
+				self.buf.str_escaped(update.message(), &Encoding::Utf8Bom);
 				if self.format == SyslogFormat::Rfc5424Full {
 					self.write_buf_attributes_text(update)?;
 				}

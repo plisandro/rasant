@@ -1,3 +1,6 @@
+mod encoding;
+pub use encoding::Mode as Encoding;
+
 use std::io;
 use std::io::Write;
 use std::mem;
@@ -99,13 +102,36 @@ pub trait Writer {
 		self.bytes(s.as_bytes())
 	}
 
-	/*
-	/// Writes and escaped [`&str`] into the output.
-	#[inline]
-	fn str_escaped(&mut self, s: &str, mode: &encoding::Mode) {
+	/// Writes an [`&str`] into the output, within double quotes.
+	#[inline(always)]
+	fn str_quoted(&mut self, s: &str)
+	where
+		Self: Sized,
+	{
+		self.double_quote();
+		self.str(s);
+		self.double_quote();
+	}
+
+	/// Writes an escaped [`&str`] into the output.
+	#[inline(always)]
+	fn str_escaped(&mut self, s: &str, mode: &Encoding)
+	where
+		Self: Sized,
+	{
 		encoding::str_write(self, s, mode);
 	}
-	*/
+
+	/// Writes an escaped [`&str`] into the output, within double quotes.
+	#[inline(always)]
+	fn str_escaped_quoted(&mut self, s: &str, mode: &Encoding)
+	where
+		Self: Sized,
+	{
+		self.double_quote();
+		self.str_escaped(s, mode);
+		self.double_quote();
+	}
 
 	/// Writes a right-padded [`&str`] into the output.
 	#[inline]

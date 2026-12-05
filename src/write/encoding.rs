@@ -169,15 +169,6 @@ pub fn str_write<W: Writer>(out: &mut W, s: &str, mode: &Mode) {
 	}
 }
 
-/// Writes a quoted [`&str`] into a [`Writer`] with a given encoding.
-// TODO: delete me.
-#[inline(always)]
-pub fn str_write_quoted<W: Writer>(out: &mut W, s: &str, mode: &Mode) {
-	out.double_quote();
-	str_write(out, s, mode);
-	out.double_quote();
-}
-
 /* ----------------------- Tests ----------------------- */
 
 #[cfg(test)]

@@ -20,9 +20,8 @@ use std::os::unix::net::UnixDatagram;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
-use crate::encoding;
 use crate::sink;
-use crate::write::{MemWriter, Writer};
+use crate::write::{Encoding, MemWriter, Writer};
 
 /// Defines how journald messages are formatted.
 #[derive(Debug, PartialEq)]
@@ -96,9 +95,9 @@ impl Journald {
 		match s {
 			Scalar::None => out.str("<none>"),
 			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s) => encoding::str_write_quoted(out, s.as_str(), &encoding::Mode::Utf8Escaped),
-			Scalar::StringSlice(s) => encoding::str_write_quoted(out, s, &encoding::Mode::Utf8Escaped),
-			Scalar::StringIndex(idx) => encoding::str_write_quoted(out, container.str_by_idx(*idx), &encoding::Mode::Utf8Escaped),
+			Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Utf8Escaped),
+			Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
+			Scalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
 			Scalar::Int(i) => out.dec_i64(i),
 			Scalar::LongInt(i) => out.hex_i128(i),
 			Scalar::Size(i) => out.hex_isize(i),
@@ -119,9 +118,9 @@ impl Journald {
 				out.u8(b'=');
 				out.bool(b);
 			}
-			Scalar::String(s) => encoding::str_write(out, s.as_str(), &encoding::Mode::Utf8JournalDataValue),
-			Scalar::StringSlice(s) => encoding::str_write(out, s, &encoding::Mode::Utf8JournalDataValue),
-			Scalar::StringIndex(idx) => encoding::str_write(out, container.str_by_idx(*idx), &encoding::Mode::Utf8JournalDataValue),
+			Scalar::String(s) => out.str_escaped(s.as_str(), &Encoding::Utf8JournalDataValue),
+			Scalar::StringSlice(s) => out.str_escaped(s, &Encoding::Utf8JournalDataValue),
+			Scalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
 			Scalar::Int(i) => {
 				out.u8(b'=');
 				out.dec_i64(i);
@@ -188,14 +187,14 @@ impl Journald {
 	fn write_kv<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &Value) {
 		match val {
 			Value::Scalar(s) => {
-				encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+				self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 				self.write_kv_scalar(container, s);
 				self.buf.newline();
 			}
 			// lists are represented as a repeated set of keys
 			Value::List(ss) => {
 				for s in *ss {
-					encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+					self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 					self.write_kv_scalar(container, s);
 					self.buf.newline();
 				}
@@ -203,7 +202,7 @@ impl Journald {
 			// maps are represented as a repeated set of keys with "{key: value}" content
 			Value::Map(mkeys, mvals) => {
 				for i in 0..mkeys.len() {
-					encoding::str_write(&mut self.buf, key, &encoding::Mode::Utf8Uppercase);
+					self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 					self.buf.str("={");
 					self.write_scalar(container, &mkeys[i]);
 					self.buf.str(": ");

@@ -373,7 +373,6 @@ mod attributes;
 mod c_bindings;
 mod console;
 mod constant;
-mod encoding;
 mod format;
 mod global;
 mod level;

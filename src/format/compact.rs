@@ -6,10 +6,9 @@ use ntime::Format;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
-use crate::encoding;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::sink::LogUpdate;
-use crate::write::Writer;
+use crate::write::{Encoding, Writer};
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::Compact`].
 pub fn default_format_config() -> FormatterConfig {
@@ -25,9 +24,9 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("<none>"),
 		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s) => encoding::str_write_quoted(out, s.as_str(), &encoding::Mode::Utf8Escaped),
-		Scalar::StringSlice(s) => encoding::str_write_quoted(out, s, &encoding::Mode::Utf8Escaped),
-		Scalar::StringIndex(idx) => encoding::str_write_quoted(out, update.str_by_idx(*idx), &encoding::Mode::Utf8Escaped),
+		Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Utf8Escaped),
+		Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
+		Scalar::StringIndex(idx) => out.str_escaped_quoted(update.str_by_idx(*idx), &Encoding::Utf8Escaped),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.hex_i128(i),
 		Scalar::Size(s) => out.hex_isize(s),

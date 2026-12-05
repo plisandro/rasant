@@ -7,10 +7,9 @@ use ntime::Format;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
-use crate::encoding;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::sink::LogUpdate;
-use crate::write::Writer;
+use crate::write::{Encoding, Writer};
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::Json`].
 pub fn default_format_config() -> FormatterConfig {
@@ -26,9 +25,9 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 	match s {
 		Scalar::None => out.str("null"),
 		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s) => encoding::str_write_quoted(out, s.as_str(), &encoding::Mode::Rfc8259),
-		Scalar::StringSlice(s) => encoding::str_write_quoted(out, s, &encoding::Mode::Rfc8259),
-		Scalar::StringIndex(idx) => encoding::str_write_quoted(out, update.str_by_idx(*idx), &encoding::Mode::Rfc8259),
+		Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Rfc8259),
+		Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Rfc8259),
+		Scalar::StringIndex(idx) => out.str_escaped_quoted(update.str_by_idx(*idx), &Encoding::Rfc8259),
 		Scalar::Int(i) => out.dec_i64(i),
 		Scalar::LongInt(i) => out.dec_i128(i),
 		Scalar::Size(s) => out.dec_isize(s),
@@ -96,7 +95,7 @@ pub fn write<W: Writer>(out: &mut W, time_format: &Format, time_key: &str, updat
 	out.str("\",\"");
 	out.str(ATTRIBUTE_KEY_MESSAGE);
 	out.str("\":");
-	encoding::str_write_quoted(out, update.message(), &encoding::Mode::Rfc8259);
+	out.str_escaped_quoted(update.message(), &Encoding::Rfc8259);
 
 	// append fields
 	for (key, val) in update.attribute_iter() {
