@@ -497,6 +497,7 @@ impl Writer for IoWriter {
 			return;
 		}
 
+		// does the byte slice fit into the remaining buffer?
 		let bytes_len = bytes.len();
 		if bytes_len <= self.buffer_available() {
 			self.buf[self.buf_idx..self.buf_idx + bytes_len].copy_from_slice(bytes);
@@ -504,11 +505,19 @@ impl Writer for IoWriter {
 			return;
 		}
 
-		// if the bytes slice overruns the buffer, just write it in a single operation.
-		// this turns out to be measurably faster than trying to sub-slice it.
 		self.write_buffer();
-		if self.is_ok() {
-			self.err = self.out.write_all(bytes);
+		match bytes_len <= self.buffer_size() {
+			true => {
+				self.buf[0..bytes_len].copy_from_slice(bytes);
+				self.buf_idx += bytes_len;
+			}
+			false => {
+				// if the bytes slice still overruns the buffer, write it in a single operation.
+				// this turns out to be measurably faster than trying to sub-slice it.
+				if self.is_ok() {
+					self.err = self.out.write_all(bytes);
+				}
+			}
 		}
 	}
 
@@ -659,20 +668,14 @@ impl Writer for IoWriter {
 	// TODO: optimize me!
 	#[inline]
 	fn dec_f64(&mut self, n: &f64) {
-		self.write_buffer();
-		if self.err.is_ok() {
-			self.err = write!(self.out, "{}", n)
-		}
+		write!(self, "{}", n).expect("failed to serialize f64 (dec) into IoWriter");
 	}
 
 	/// Writes a [f64] as a decimal scientific notation string into the output.
 	// TODO: optimize me!
 	#[inline]
 	fn dec_f64_exp(&mut self, n: &f64) {
-		self.write_buffer();
-		if self.err.is_ok() {
-			self.err = write!(self.out, "{0:e}", n);
-		}
+		write!(self, "{0:e}", n).expect("failed to serialize f64 (exp) into IoWriter");
 	}
 
 	/// Writes a [`ntime::Timestamp`] as string into the output.
@@ -769,6 +772,12 @@ impl IoWriter {
 
 		self.err = self.out.flush();
 		self.status()
+	}
+
+	/// Returns the total buffer size.
+	#[inline(always)]
+	fn buffer_size(&mut self) -> usize {
+		self.buf.len()
 	}
 
 	/// Returns the remaining buffer capacity.
