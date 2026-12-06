@@ -244,7 +244,9 @@ impl sink::Sink for Journald {
 		self.buf.dec_u64(&(self.process_id as u64));
 		self.buf.newline();
 		self.buf.str("_SOURCE_REALTIME_TIMESTAMP=");
-		self.buf.dec_u128(&update.when().as_millis());
+		// TODO: Use self.buf.timestamp() once ntime supports microseconds.
+		//self.buf.timestamp(update.when(), &ntime::Format::Timestamp(ntime::Precision::Microseconds));
+		self.buf.dec_u128(&(update.when().as_nanos() / 1000));
 		self.buf.newline();
 		self.buf.str("PRIORITY=");
 		self.buf.dec_u64(&(update.level().syslog_severity() as u64));
@@ -309,7 +311,7 @@ mod tests {
 	#[test]
 	fn output_format() {
 		let want_raw = b"_PID=12345
-_SOURCE_REALTIME_TIMESTAMP=1776016599123
+_SOURCE_REALTIME_TIMESTAMP=1776016599123456
 PRIORITY=4
 MESSAGE\n\x1c\0\0\0\0\0\0\0test Journald message update
 AN_INT=123
@@ -323,7 +325,7 @@ A_MAP={\"key #2\": \"weee \\u{1f494}\"}
 "
 		.as_slice();
 		let want_with_attrs = b"_PID=12345
-_SOURCE_REALTIME_TIMESTAMP=1776016599123
+_SOURCE_REALTIME_TIMESTAMP=1776016599123456
 PRIORITY=4
 MESSAGE\n\xb6\0\0\0\0\0\0\0test Journald message update an_int=123 a_float=-456.789 some_string=\"hi there! \\u{2764}\" a_list=[0x14da0eb6, true] nothing=<none> a_map={\"key #1\": false, \"key #2\": \"weee \\u{1f494}\"}
 AN_INT=123
@@ -350,7 +352,7 @@ A_MAP={\"key #2\": \"weee \\u{1f494}\"}
 				Value::from((&[Scalar::from("key #1"), Scalar::from("key #2")], &[Scalar::from(false), Scalar::from("weee 💔")])),
 			);
 
-			let when = Timestamp::try_from((2026, 4, 12, 17, 56, 39, 123, 456)).expect("failed to initialize timestamp");
+			let when = Timestamp::try_from((2026, 4, 12, 17, 56, 39, 123, 456789)).expect("failed to initialize timestamp");
 			let update = LogUpdate::from((&when, Level::Warning, 1, "test Journald message update", &attrs));
 
 			let mut sink = Journald::black_hole(JournaldConfig {
