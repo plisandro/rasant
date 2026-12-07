@@ -4,7 +4,7 @@ use std::process;
 use std::sync::LazyLock;
 
 use crate::c_bindings;
-use crate::sink::LogDepth;
+use crate::log_update::LogDepth;
 
 /// Environment variable to detect the presence of ANSI color-capable terminals.
 pub static ENV_VAR_COLORTERM: &str = "COLORTERM";

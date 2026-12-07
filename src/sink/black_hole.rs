@@ -8,6 +8,7 @@ use std::string;
 
 use crate::constant::DEFAULT_CAPACITY;
 use crate::format;
+use crate::log_update::LogUpdate;
 use crate::sink;
 use crate::write::IoWriter;
 
@@ -79,7 +80,7 @@ impl sink::Sink for BlackHole {
 		self.name.as_str()
 	}
 
-	fn log<'f>(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log<'f>(&mut self, update: &LogUpdate) -> io::Result<()> {
 		self.formatter.write(&mut self.out, update);
 		self.formatter.write_delimiter(&mut self.out);
 

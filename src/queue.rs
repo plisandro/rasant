@@ -8,7 +8,7 @@ use std::thread;
 use crate::attributes;
 use crate::constant::{DEFAULT_CAPACITY, THREAD_FINALIZE_TIMEOUT};
 use crate::level::Level;
-use crate::sink::{LogDepth, LogUpdate};
+use crate::log_update::{LogDepth, LogUpdate};
 use crate::types::{CachePadded, SinkRef};
 
 static GLOBAL_ASYNC_HANDLER: LazyLock<AsyncHandler> = LazyLock::new(AsyncHandler::new);

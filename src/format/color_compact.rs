@@ -12,7 +12,7 @@ use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
 use crate::format::compact;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::level::Level;
-use crate::sink::LogUpdate;
+use crate::log_update::LogUpdate;
 use crate::write::Writer;
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::ColorCompact`].

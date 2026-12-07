@@ -10,7 +10,7 @@ use std::string;
 
 use crate::filter::Filter;
 use crate::level::Level;
-use crate::sink;
+use crate::log_update::LogUpdate;
 
 /// Configuration struct for a [`In`] level [`Filter`].
 pub struct InConfig<const N: usize> {
@@ -40,7 +40,7 @@ impl Filter for In {
 		self.name.as_str()
 	}
 
-	fn pass<'f>(&mut self, update: &sink::LogUpdate) -> bool {
+	fn pass<'f>(&mut self, update: &LogUpdate) -> bool {
 		self.levels.iter().any(|l| *l == *update.level())
 	}
 }
@@ -54,7 +54,6 @@ mod tests {
 
 	use crate::attributes;
 	use crate::filter::Filter;
-	use crate::sink::LogUpdate;
 
 	#[test]
 	fn level_in() {

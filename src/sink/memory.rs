@@ -23,6 +23,7 @@ use std::sync::{Arc, Mutex};
 use crate::attributes;
 use crate::constant::{ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE};
 use crate::format;
+use crate::log_update::LogUpdate;
 use crate::sink;
 use crate::write::{MemWriter, Writer};
 
@@ -131,7 +132,7 @@ impl sink::Sink for Memory {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
 		let mut buf = self.buf.lock().unwrap();
 
 		if buf.len() != 0 {
@@ -162,7 +163,7 @@ impl sink::Sink for Memory {
 			}
 
 			self.formatter
-				.write(&mut *buf, &sink::LogUpdate::from((&when, update.level, update.depth, update.msg, &self.mock_attributes)));
+				.write(&mut *buf, &LogUpdate::from((&when, *update.level(), *update.depth(), update.message(), &self.mock_attributes)));
 		} else {
 			self.formatter.write(&mut *buf, update);
 		};

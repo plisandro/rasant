@@ -1,7 +1,7 @@
 use rasant as r;
-use rasant::Level;
 use rasant::filter;
 use rasant::sink;
+use rasant::{Level, LogUpdate};
 
 struct DummyFilter {
 	count: usize,
@@ -18,7 +18,7 @@ impl filter::Filter for DummyFilter {
 		"a dumb test filter"
 	}
 
-	fn pass(&mut self, _: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> bool {
 		self.count += 1;
 		self.count % 2 == 0
 	}

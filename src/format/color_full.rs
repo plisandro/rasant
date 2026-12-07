@@ -22,7 +22,7 @@ use crate::constant::{
 use crate::format::color_compact;
 use crate::format::compact;
 use crate::format::{FormatterConfig, OutputFormat};
-use crate::sink::{LogDepth, LogUpdate};
+use crate::log_update::{LogDepth, LogUpdate};
 use crate::write::Writer;
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::ColorFull`].

@@ -53,6 +53,7 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 #[cfg(unix)]
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
+use crate::log_update::LogUpdate;
 use crate::sink;
 use crate::write::{Encoding, IoWriter, MemWriter, Writer};
 
@@ -466,7 +467,7 @@ impl Syslog {
 
 	// Serializes all attributes into the output buffer for RFC 5424 messages.
 	#[inline]
-	fn write_attributes_5424(&mut self, update: &sink::LogUpdate) {
+	fn write_attributes_5424(&mut self, update: &LogUpdate) {
 		if update.no_attributes() {
 			self.buf.u8(b'-');
 			return;
@@ -488,7 +489,7 @@ impl Syslog {
 	// These are rendered in plaintext, as part of the message, as older syslog versions
 	// don't support for structured data.
 	#[inline]
-	fn write_attributes_text(&mut self, update: &sink::LogUpdate) {
+	fn write_attributes_text(&mut self, update: &LogUpdate) {
 		// TODO: handle escaping?
 		for (key, val) in update.attribute_iter() {
 			self.buf.space();
@@ -504,7 +505,7 @@ impl sink::Sink for Syslog {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
 		self.buf.clear();
 
 		match self.format {
@@ -594,7 +595,7 @@ mod tests {
 
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::level::Level;
-	use crate::sink::{LogUpdate, Sink};
+	use crate::sink::Sink;
 
 	#[test]
 	fn output_format() {

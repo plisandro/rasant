@@ -10,9 +10,9 @@ use crate::constant::{ATTRIBUTE_KEY_ERROR, ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBU
 use crate::filter;
 use crate::format;
 use crate::level::Level;
+use crate::log_update::{LogDepth, LogUpdate};
 use crate::queue;
 use crate::sink;
-use crate::sink::{LogDepth, LogUpdate};
 use crate::types::{FilterRef, SinkRef};
 
 /// A global refcount of active [`Logger`]s.

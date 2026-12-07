@@ -56,7 +56,7 @@ impl MetadataImpl for Metadata {
 	}
 
 	fn get(&self, field: MetadataField) -> bool {
-		self & (field as usize) != 0
+		self & (field as Metadata) != 0
 	}
 
 	fn set(&mut self, field: MetadataField, value: bool) {

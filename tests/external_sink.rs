@@ -3,9 +3,9 @@ use std::io::Write;
 use std::sync::Mutex;
 
 use rasant as r;
-use rasant::Level;
 use rasant::sink;
 use rasant::{AttributeMetadataField, AttributeMetadataImpl};
+use rasant::{Level, LogUpdate};
 
 static SINK_OUTPUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
@@ -16,7 +16,7 @@ impl sink::Sink for DummySink {
 		"a dumb test sink"
 	}
 
-	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
 		let mut out = SINK_OUTPUT.lock().unwrap();
 
 		write!(out, "level: {:?}, msg: {}, attrs:", update.level(), update.message())?;

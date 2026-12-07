@@ -376,6 +376,7 @@ mod constant;
 mod format;
 mod global;
 mod level;
+mod log_update;
 mod logger;
 mod macros;
 mod queue;
@@ -394,6 +395,7 @@ pub use attributes::{Map, MapFullIter as AttributeFullIter};
 pub use attributes::{Metadata as AttributeMetadata, MetadataField as AttributeMetadataField, MetadataImpl as AttributeMetadataImpl};
 pub use format::{FormatterConfig, OutputFormat};
 pub use level::Level;
+pub use log_update::{LogDepth, LogUpdate};
 pub use logger::Logger;
 /// `ntime` formatting enums, re-exported for convenience.
 pub use ntime::{Format as TimeFormat, Precision as TimePrecision, Timezone as TimeTimezone};

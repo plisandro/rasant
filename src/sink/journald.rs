@@ -20,6 +20,7 @@ use std::os::unix::net::UnixDatagram;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
+use crate::log_update::LogUpdate;
 use crate::sink;
 use crate::write::{Encoding, MemWriter, Writer};
 
@@ -214,14 +215,14 @@ impl Journald {
 	}
 
 	// Serializes all attributes as journald key/value entries into the write buffer.
-	fn write_kv_attributes(&mut self, update: &sink::LogUpdate) {
+	fn write_kv_attributes(&mut self, update: &LogUpdate) {
 		for (key, val) in update.attribute_iter() {
 			self.write_kv(update, key, &val);
 		}
 	}
 
 	// Serializes all attributes as text into the write buffer.
-	fn write_attributes(&mut self, update: &sink::LogUpdate) {
+	fn write_attributes(&mut self, update: &LogUpdate) {
 		for (key, val) in update.attribute_iter() {
 			self.buf.space();
 			self.buf.str(key);
@@ -236,7 +237,7 @@ impl sink::Sink for Journald {
 		self.name.as_str()
 	}
 
-	fn log<'f>(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log<'f>(&mut self, update: &LogUpdate) -> io::Result<()> {
 		self.buf.clear();
 
 		// TODO: add _HOSTNAME?
@@ -306,7 +307,7 @@ mod tests {
 
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::level::Level;
-	use crate::sink::{LogUpdate, Sink};
+	use crate::sink::Sink;
 
 	#[test]
 	fn output_format() {

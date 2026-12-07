@@ -7,7 +7,7 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::ATTRIBUTE_KEY_MESSAGE;
 use crate::constant::DEFAULT_LOG_DELIMITER_BINARY;
 use crate::format::{FormatterConfig, OutputFormat};
-use crate::sink::LogUpdate;
+use crate::log_update::LogUpdate;
 use crate::write::Writer;
 use ntime::Timestamp;
 use ntime::{Format, Precision};

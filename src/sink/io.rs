@@ -6,6 +6,7 @@
 use std::io;
 
 use crate::format;
+use crate::log_update::LogUpdate;
 use crate::sink;
 use crate::sink::Sink;
 use crate::write::IoWriter;
@@ -80,7 +81,7 @@ impl sink::Sink for IO {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
 		if (!self.written_to && self.initial_delimiter) || !self.delimiter_after_write {
 			self.formatter.write_delimiter(&mut self.out);
 		}

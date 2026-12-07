@@ -8,7 +8,7 @@ use ntime::{Duration, Timestamp};
 use std::string;
 
 use crate::filter::Filter;
-use crate::sink;
+use crate::log_update::LogUpdate;
 use crate::types::Rand;
 
 /// Configuration struct for a [`Random`]s sampling [`Filter`].
@@ -55,7 +55,7 @@ impl Filter for Random {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> bool {
 		self.rand.next() <= self.threshold
 	}
 }
@@ -89,7 +89,7 @@ impl Filter for Step {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> bool {
 		if self.step == 0 {
 			return true;
 		}
@@ -146,7 +146,7 @@ impl Filter for RandomStep {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> bool {
 		if self.step == 0 {
 			return true;
 		}
@@ -198,7 +198,7 @@ impl Filter for Burst {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> bool {
 		if self.period == Duration::from_millis(0) {
 			return true;
 		}
@@ -227,7 +227,6 @@ mod random {
 	use crate::attributes;
 	use crate::filter::Filter;
 	use crate::level::Level;
-	use crate::sink::LogUpdate;
 
 	#[test]
 	fn filtering() {
@@ -252,12 +251,12 @@ mod random {
 #[cfg(test)]
 mod step {
 	use super::*;
+
 	use ntime::Timestamp;
 
 	use crate::attributes;
 	use crate::filter::Filter;
 	use crate::level::Level;
-	use crate::sink::LogUpdate;
 
 	#[test]
 	fn filtering() {
@@ -282,12 +281,12 @@ mod step {
 #[cfg(test)]
 mod random_step {
 	use super::*;
+
 	use ntime::Timestamp;
 
 	use crate::attributes;
 	use crate::filter::Filter;
 	use crate::level::Level;
-	use crate::sink::LogUpdate;
 
 	#[test]
 	fn filtering() {
@@ -318,7 +317,6 @@ mod burst {
 	use crate::attributes;
 	use crate::filter::Filter;
 	use crate::level::Level;
-	use crate::sink::LogUpdate;
 	use crate::test_helpers::sleep;
 
 	#[test]

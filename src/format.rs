@@ -8,7 +8,7 @@ mod json;
 
 use crate::TimeFormat;
 use crate::constant::{ATTRIBUTE_KEY_TIME, ATTRIBUTE_KEY_TIMESTAMP};
-use crate::sink::LogUpdate;
+use crate::log_update::LogUpdate;
 use crate::write::{MemWriter, Writer};
 
 /// Supported log output format for all [`sink`][crate::sink]s.

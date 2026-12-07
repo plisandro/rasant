@@ -8,7 +8,7 @@ use ntime::Format;
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
 use crate::format::{FormatterConfig, OutputFormat};
-use crate::sink::LogUpdate;
+use crate::log_update::LogUpdate;
 use crate::write::{Encoding, Writer};
 
 /// Returns a default [`FormatterConfig`] for [`OutputFormat::Json`].

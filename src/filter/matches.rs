@@ -13,7 +13,7 @@ use std::string;
 
 use crate::attributes;
 use crate::filter::Filter;
-use crate::sink;
+use crate::log_update::LogUpdate;
 
 /// Configuration struct for a log message [`Filter`].
 pub struct MessageConfig<'s, const A: usize, const B: usize> {
@@ -56,7 +56,7 @@ impl Filter for Message {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> bool {
 		match self.match_all {
 			true => {
 				if !self.has.iter().all(|x| update.message().contains((*x).as_str())) {
@@ -121,7 +121,7 @@ impl Filter for AttributeKey {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> bool {
 		let mut has_matches: usize = 0;
 		let mut has_not_matches: usize = 0;
 
@@ -196,7 +196,7 @@ impl Filter for AttributeValue {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &sink::LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> bool {
 		let Some((val, _)) = update.attribute_get(self.key.as_str()) else {
 			return false;
 		};
@@ -257,7 +257,7 @@ mod tests {
 		fn run(mut filter: Message, want: bool) {
 			let when = Timestamp::now();
 			let attrs = attributes::Map::new();
-			let update = sink::LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
+			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 			assert_eq!(filter.pass(&update), want);
 		}
@@ -463,7 +463,7 @@ mod tests {
 			attrs.insert("an_int", Value::from(12345));
 			attrs.insert("a_float", Value::from(6_789.012_f32));
 
-			let update = sink::LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
+			let update = LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
 
 			assert_eq!(filter.pass(&update), want);
 		}
@@ -578,7 +578,7 @@ mod tests {
 			attrs.insert("an_int", Value::from(12345));
 			attrs.insert("a_float", Value::from(6_789.012_f32));
 
-			let update = sink::LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
+			let update = LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
 
 			assert_eq!(filter.pass(&update), want);
 		}

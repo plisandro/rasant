@@ -7,7 +7,7 @@ pub mod level;
 pub mod matches;
 pub mod sample;
 
-use crate::sink::LogUpdate;
+use crate::log_update::LogUpdate;
 
 /// Defines a log filter usable by [Logger][`crate::logger::Logger`]s.
 pub trait Filter {
