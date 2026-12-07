@@ -1,4 +1,4 @@
-//! Syslog logging [`sink`] module.
+//! Syslog logging [sink][crate::sink] module.
 //!
 //! Provides syslog [RFC 5424](<https://datatracker.ietf.org/doc/html/rfc5424>) and
 //! [RFC 3164](<https://datatracker.ietf.org/doc/html/rfc3164>) sinks over multiple
@@ -54,7 +54,7 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
 use crate::log_update::LogUpdate;
-use crate::sink;
+use crate::sink::{Sink, SinkResult};
 use crate::write::{Encoding, IoWriter, MemWriter, Writer};
 
 /// Supported syslog formats.
@@ -89,7 +89,7 @@ impl SyslogFormat {
 	pub const RFC3164: Self = Self::Rfc3164;
 }
 
-/// Supported connection types for [`Syslog`] [`sink`]s.
+/// Supported connection types for [`Syslog`] [sink][crate::sink]s.
 #[derive(Debug, Clone)]
 pub enum SyslogSocket<'e> {
 	/// A local syslog socket, on standard *NIX paths.
@@ -111,7 +111,7 @@ pub enum SyslogSocket<'e> {
 	BlackHole(),
 }
 
-/// Configuration struct for an [`Syslog`] [`sink`].
+/// Configuration struct for an [`Syslog`] [sink][crate::sink].
 #[derive(Debug)]
 pub struct SyslogConfig<'e> {
 	/// Name for this sink.
@@ -220,7 +220,7 @@ impl SyslogWriter {
 	}
 }
 
-/// A general syslog log [`sink`].
+/// A general syslog log [sink][crate::sink].
 pub struct Syslog {
 	name: String,
 	hostname: String,
@@ -233,7 +233,7 @@ pub struct Syslog {
 }
 
 impl Syslog {
-	/// Initializes a new [`Syslog`] log [`sink`], from a given [`SyslogConfig`].
+	/// Initializes a new [`Syslog`] log [sink][crate::sink], from a given [`SyslogConfig`].
 	pub fn new(conf: SyslogConfig<'_>) -> Self {
 		let hostname = HOSTNAME.clone();
 		let process_name = PROCESS_NAME.to_string();
@@ -500,12 +500,12 @@ impl Syslog {
 	}
 }
 
-impl sink::Sink for Syslog {
+impl Sink for Syslog {
 	fn name(&self) -> &str {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> SinkResult {
 		self.buf.clear();
 
 		match self.format {
@@ -550,11 +550,13 @@ impl sink::Sink for Syslog {
 			}
 		}
 
-		self.writer.write(&self.buf)
+		self.writer.write(&self.buf)?;
+		Ok(())
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
-		self.writer.flush()
+	fn flush(&mut self) -> SinkResult {
+		self.writer.flush()?;
+		Ok(())
 	}
 }
 
@@ -567,19 +569,19 @@ impl Drop for Syslog {
 }
 
 #[cfg(unix)]
-/// Returns an initialized [`Syslog`] log [`sink`], with defaults for local syslog servers.
+/// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers.
 pub fn local() -> Syslog {
 	Syslog::new(SyslogConfig::default_local())
 }
 
 #[cfg(unix)]
-/// Returns an initialized [`Syslog`] log [`sink`], with defaults for local syslog servers over UDP.
+/// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers over UDP.
 pub fn local_udp() -> Syslog {
 	Syslog::new(SyslogConfig::default_udp())
 }
 
 #[cfg(unix)]
-/// Returns an initialized [`Syslog`] log [`sink`], with defaults for local syslog servers over TCP.
+/// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers over TCP.
 pub fn local_tcp() -> Syslog {
 	Syslog::new(SyslogConfig::default_tcp())
 }

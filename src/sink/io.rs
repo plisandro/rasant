@@ -8,7 +8,7 @@ use std::io;
 use crate::format;
 use crate::log_update::LogUpdate;
 use crate::sink;
-use crate::sink::Sink;
+use crate::sink::{Sink, SinkResult};
 use crate::write::IoWriter;
 
 /// Configuration struct for an [`IO`] [`sink`].
@@ -81,7 +81,7 @@ impl sink::Sink for IO {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> SinkResult {
 		if (!self.written_to && self.initial_delimiter) || !self.delimiter_after_write {
 			self.formatter.write_delimiter(&mut self.out);
 		}
@@ -94,19 +94,22 @@ impl sink::Sink for IO {
 
 		if self.flush_on_write {
 			// check flush mode. flush-on-write mandates a full `io::Write` flush...
-			self.out.flush()
+			self.out.flush()?;
 		} else if !self.buffered {
 			// ..while unbuffered sinks should flush [`IoWritter`]'s buffer on every
 			// log update, even if this doesn't necessarily translate to a I/O operation.
-			self.out.flush_buffer()
+			self.out.flush_buffer()?;
 		} else {
 			// on buffered mode, check error state after each log update.
-			self.out.status()
+			self.out.status()?;
 		}
+
+		Ok(())
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
-		self.out.flush()
+	fn flush(&mut self) -> SinkResult {
+		self.out.flush()?;
+		Ok(())
 	}
 }
 

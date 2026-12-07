@@ -1,4 +1,4 @@
-//! Memory buffer logging [sink] module.
+//! Memory buffer logging [sink][crate::sink] module.
 //!
 //! Buffer sinks are useful mostly for testing and, as a result, their focus is
 //! not performance, but usability.
@@ -14,20 +14,20 @@
 //! Output is encapsulated in [`MemoryOutput`] instances, which supports casting
 //! to common types such as [`String`].
 //!
-//! Unless you're writing tests, you _really_ want to use another [sink] type :)
+//! Unless you're writing tests, you _really_ want to use another
+//! [sink][crate::sink] type :)
 
 use ntime;
-use std::io;
 use std::sync::{Arc, Mutex};
 
 use crate::attributes;
 use crate::constant::{ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE};
 use crate::format;
 use crate::log_update::LogUpdate;
-use crate::sink;
+use crate::sink::{Sink, SinkResult};
 use crate::write::{MemWriter, Writer};
 
-/// Configuration struct for an [`Memory`] [`sink`].
+/// Configuration struct for an [`Memory`] [sink][crate::sink].
 pub struct MemoryConfig {
 	/// A type string, used to define the sink's name.
 	pub type_str: String,
@@ -39,7 +39,7 @@ pub struct MemoryConfig {
 	pub mock_trace: bool,
 }
 
-/// Container for [`Memory`] [`sink`] output, intended to inspect
+/// Container for [`Memory`] [sink][crate::sink] output, intended to inspect
 /// sink contents within tests et al.
 pub struct MemoryOutput {
 	/// [`std::sync::Arc`]ed and [`std::sync::Mutex`]ed [`MemWriter`] output buffer.
@@ -77,7 +77,7 @@ impl Default for MemoryConfig {
 	}
 }
 
-/// Byte buffer logging [`sink`] definition.
+/// Byte buffer logging [sink][crate::sink] definition.
 pub struct Memory {
 	name: String,
 	formatter: format::Formatter,
@@ -90,7 +90,7 @@ pub struct Memory {
 }
 
 impl Memory {
-	/// Initializes an in-[`Memory`] byte buffer [`sink`] from a [`MemoryConfig`].
+	/// Initializes an in-[`Memory`] byte buffer [sink][crate::sink] from a [`MemoryConfig`].
 	pub fn new(conf: MemoryConfig) -> Self {
 		let formatter = format::Formatter::new(conf.formatter_cfg);
 
@@ -127,12 +127,12 @@ impl Memory {
 	}
 }
 
-impl sink::Sink for Memory {
+impl Sink for Memory {
 	fn name(&self) -> &str {
 		self.name.as_str()
 	}
 
-	fn log(&mut self, update: &LogUpdate) -> io::Result<()> {
+	fn log(&mut self, update: &LogUpdate) -> SinkResult {
 		let mut buf = self.buf.lock().unwrap();
 
 		if buf.len() != 0 {
@@ -177,7 +177,7 @@ impl sink::Sink for Memory {
 		Ok(())
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
+	fn flush(&mut self) -> SinkResult {
 		Ok(())
 	}
 }

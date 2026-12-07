@@ -1,4 +1,4 @@
-//! [Journald](https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html) logging [sink] module.
+//! [Journald](https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html) logging [sink][crate::sink] module.
 //!
 //! Log updates are serialized to [journal entries](https://systemd.io/JOURNAL_NATIVE_PROTOCOL/),
 //! and sent to [systemd daemons](https://systemd.io/) via UNIX local sockets, with log attribute
@@ -15,13 +15,12 @@
 //! Note that systemd journal entries don't normally display in `journalctl`
 //! output, unless explicitly set to JSON.
 
-use std::io;
 use std::os::unix::net::UnixDatagram;
 
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::log_update::LogUpdate;
-use crate::sink;
+use crate::sink::{Sink, SinkResult};
 use crate::write::{Encoding, MemWriter, Writer};
 
 /// Defines how journald messages are formatted.
@@ -34,7 +33,7 @@ pub enum MessageFormat {
 	WithAttributes,
 }
 
-/// Configuration struct for an journald [`sink`].
+/// Configuration struct for an journald [sink][crate::sink].
 #[derive(Debug)]
 pub struct JournaldConfig<'e> {
 	/// Name for this sink.
@@ -55,7 +54,7 @@ impl<'i> Default for JournaldConfig<'i> {
 	}
 }
 
-/// A general journald [`sink`].
+/// A general journald [sink][crate::sink].
 pub struct Journald {
 	name: String,
 	message_format: MessageFormat,
@@ -66,7 +65,7 @@ pub struct Journald {
 }
 
 impl Journald {
-	/// Initializes a null [`Journald`] [`sink`]. Intended for testing.
+	/// Initializes a null [`Journald`] [sink][crate::sink]. Intended for testing.
 	pub fn black_hole(conf: JournaldConfig<'_>) -> Self {
 		Self {
 			name: String::from(conf.name),
@@ -77,7 +76,7 @@ impl Journald {
 		}
 	}
 
-	/// Initializes a new [`Journald`] [`sink`], from a given [`JournaldConfig`].
+	/// Initializes a new [`Journald`] [sink][crate::sink], from a given [`JournaldConfig`].
 	pub fn new(conf: JournaldConfig<'_>) -> Self {
 		let dg = UnixDatagram::unbound().expect("failed to initialize Unix datagram socket for syslog");
 		dg.connect(conf.path).expect("failed to open journald socket for \"{path}\"");
@@ -232,12 +231,12 @@ impl Journald {
 	}
 }
 
-impl sink::Sink for Journald {
+impl Sink for Journald {
 	fn name(&self) -> &str {
 		self.name.as_str()
 	}
 
-	fn log<'f>(&mut self, update: &LogUpdate) -> io::Result<()> {
+	fn log<'f>(&mut self, update: &LogUpdate) -> SinkResult {
 		self.buf.clear();
 
 		// TODO: add _HOSTNAME?
@@ -282,17 +281,17 @@ impl sink::Sink for Journald {
 		Ok(())
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
+	fn flush(&mut self) -> SinkResult {
 		Ok(())
 	}
 }
 
-/// Returns an initialized journald log [`sink`]  with defaults.
+/// Returns an initialized journald log [sink][crate::sink] with defaults.
 pub fn default() -> Journald {
 	Journald::new(JournaldConfig::default())
 }
 
-/// Returns an initialized null-writing journald log [`sink`]  with defaults.
+/// Returns an initialized null-writing journald log [sink][crate::sink] with defaults.
 pub fn black_hole() -> Journald {
 	Journald::black_hole(JournaldConfig::default())
 }
@@ -307,7 +306,6 @@ mod tests {
 
 	use crate::attributes::{Map, Scalar, Value};
 	use crate::level::Level;
-	use crate::sink::Sink;
 
 	#[test]
 	fn output_format() {

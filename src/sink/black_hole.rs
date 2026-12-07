@@ -10,6 +10,7 @@ use crate::constant::DEFAULT_CAPACITY;
 use crate::format;
 use crate::log_update::LogUpdate;
 use crate::sink;
+use crate::sink::SinkResult;
 use crate::write::IoWriter;
 
 /// Configuration struct for an [`BlackHole`] [`sink`].
@@ -80,15 +81,17 @@ impl sink::Sink for BlackHole {
 		self.name.as_str()
 	}
 
-	fn log<'f>(&mut self, update: &LogUpdate) -> io::Result<()> {
+	fn log<'f>(&mut self, update: &LogUpdate) -> SinkResult {
 		self.formatter.write(&mut self.out, update);
 		self.formatter.write_delimiter(&mut self.out);
 
-		self.out.status()
+		self.out.status()?;
+		Ok(())
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
-		self.out.flush()
+	fn flush(&mut self) -> SinkResult {
+		self.out.flush()?;
+		Ok(())
 	}
 }
 
