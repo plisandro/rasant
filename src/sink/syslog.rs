@@ -43,7 +43,6 @@
 //!     attributes are also serialized as text and appended to the log message.
 
 use std::io;
-use std::io::{BufWriter, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, UdpSocket};
 #[cfg(unix)]
 use std::os::unix::net::UnixDatagram;
@@ -55,7 +54,7 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
 use crate::sink;
-use crate::write::{Encoding, MemWriter, Writer};
+use crate::write::{Encoding, IoWriter, MemWriter, Writer};
 
 /// Supported syslog formats.
 #[derive(Debug, PartialEq, Clone)]
@@ -178,37 +177,37 @@ impl<'i> SyslogConfig<'i> {
 }
 
 // Syslog writer implementation for different connection types.
-#[derive(Debug)]
 enum SyslogWriter {
 	#[cfg(unix)]
 	Datagram(UnixDatagram),
 	Udp(UdpSocket, SocketAddr),
-	TcpTransparent(BufWriter<TcpStream>),
-	TcpFramed(BufWriter<TcpStream>),
+	TcpTransparent(IoWriter),
+	TcpFramed(IoWriter),
 	BlackHole(),
 }
 
-impl io::Write for SyslogWriter {
-	fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+impl SyslogWriter {
+	pub fn write(&mut self, buf: &MemWriter) -> io::Result<()> {
 		match self {
 			#[cfg(unix)]
-			SyslogWriter::Datagram(d) => d.send(buf),
-			SyslogWriter::Udp(us, addr) => us.send_to(buf, *addr),
+			SyslogWriter::Datagram(d) => d.send(buf.as_slice()).map(|_| ()),
+			SyslogWriter::Udp(us, addr) => us.send_to(buf.as_slice(), *addr).map(|_| ()),
 			SyslogWriter::TcpTransparent(ts) => {
-				ts.write_all(buf)?;
-				ts.write_all(b"\n")?;
-				Ok(buf.len())
+				ts.bytes(buf.as_slice());
+				ts.newline();
+				ts.status()
 			}
 			SyslogWriter::TcpFramed(ts) => {
-				write!(ts, "{} ", buf.len())?;
-				ts.write_all(buf)?;
-				Ok(buf.len())
+				ts.dec_usize(&buf.len());
+				ts.space();
+				ts.bytes(buf.as_slice());
+				ts.status()
 			}
-			SyslogWriter::BlackHole() => io::empty().write(buf),
+			SyslogWriter::BlackHole() => Ok(()),
 		}
 	}
 
-	fn flush(&mut self) -> io::Result<()> {
+	pub fn flush(&mut self) -> io::Result<()> {
 		match self {
 			#[cfg(unix)]
 			SyslogWriter::Datagram(_) => Ok(()),
@@ -315,7 +314,7 @@ impl Syslog {
 					process_name,
 					process_id,
 					facility_mask,
-					writer: SyslogWriter::TcpFramed(BufWriter::new(stream)),
+					writer: SyslogWriter::TcpFramed(IoWriter::new(stream)),
 					format: conf.format,
 					buf,
 				}
@@ -334,7 +333,7 @@ impl Syslog {
 					process_name,
 					process_id,
 					facility_mask,
-					writer: SyslogWriter::TcpTransparent(BufWriter::new(stream)),
+					writer: SyslogWriter::TcpTransparent(IoWriter::new(stream)),
 					format: conf.format,
 					buf,
 				}
@@ -352,8 +351,59 @@ impl Syslog {
 		}
 	}
 
-	// Serializes a [Scalar] as text into the write buffer for RFC 5424 messages.
-	fn write_buf_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+	// Serializes a [Scalar] as text into the output buffer.
+	#[inline]
+	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+		let out = &mut self.buf;
+		match s {
+			Scalar::None => out.str("<none>"),
+			Scalar::Bool(b) => out.bool(b),
+			Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Utf8Escaped),
+			Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
+			Scalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			Scalar::Int(i) => out.dec_i64(i),
+			Scalar::LongInt(i) => out.hex_i128(i),
+			Scalar::Size(s) => out.hex_isize(s),
+			Scalar::Uint(u) => out.dec_u64(u),
+			Scalar::LongUint(u) => out.hex_u128(u),
+			Scalar::Usize(u) => out.hex_usize(u),
+			Scalar::Float(f) => out.dec_f64(f),
+		}
+	}
+
+	// Serializes a [Value] as text into the output buffer.
+	#[inline]
+	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &Value) {
+		match v {
+			Value::Scalar(s) => self.write_scalar(container, s),
+			Value::List(ss) => {
+				self.buf.u8(b'[');
+				for i in 0..ss.len() {
+					if i != 0 {
+						self.buf.str(", ");
+					}
+					self.write_scalar(container, &ss[i]);
+				}
+				self.buf.u8(b']');
+			}
+			Value::Map(mkeys, mvals) => {
+				self.buf.str("{");
+				for i in 0..mkeys.len() {
+					if i != 0 {
+						self.buf.str(", ");
+					}
+					self.write_scalar(container, &mkeys[i]);
+					self.buf.str(": ");
+					self.write_scalar(container, &mvals[i]);
+				}
+				self.buf.str("}");
+			}
+		}
+	}
+
+	// Serializes a [Scalar] as text into the output buffer for RFC 5424 messages.
+	#[inline]
+	fn write_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
 		let out = &mut self.buf;
 		match s {
 			// None's are serialized as empty strings.
@@ -372,13 +422,14 @@ impl Syslog {
 		}
 	}
 
-	// Serializes a [Value] as text into the write buffer for RFC 5424 messages.
-	fn write_buf_value_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &Value) -> io::Result<()> {
+	// Serializes a [Value] as text into the output buffer for RFC 5424 messages.
+	#[inline]
+	fn write_value_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &Value) {
 		match v {
 			Value::Scalar(s) => {
 				// scalars are always encoded as strings: "scalar_value"
 				self.buf.double_quote();
-				self.write_buf_scalar_5424(container, s);
+				self.write_scalar_5424(container, s);
 				self.buf.double_quote();
 			}
 			Value::List(ss) => {
@@ -390,7 +441,7 @@ impl Syslog {
 						self.buf.str(", ");
 					}
 					self.buf.str("\\\"");
-					self.write_buf_scalar_5424(container, &ss[i]);
+					self.write_scalar_5424(container, &ss[i]);
 					self.buf.str("\\\"");
 				}
 				self.buf.str("\\]\"");
@@ -403,23 +454,22 @@ impl Syslog {
 						self.buf.str(", ");
 					}
 					self.buf.str("\\\"");
-					self.write_buf_scalar_5424(container, &mkeys[i]);
+					self.write_scalar_5424(container, &mkeys[i]);
 					self.buf.str("\\\": \\\"");
-					self.write_buf_scalar_5424(container, &mvals[i]);
+					self.write_scalar_5424(container, &mvals[i]);
 					self.buf.str("\\\"");
 				}
 				self.buf.str("}\"");
 			}
 		}
-
-		Ok(())
 	}
 
-	// Serializes all attributes into the write buffer for RFC 5424 messages.
-	fn write_buf_attributes_5424(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	// Serializes all attributes into the output buffer for RFC 5424 messages.
+	#[inline]
+	fn write_attributes_5424(&mut self, update: &sink::LogUpdate) {
 		if update.no_attributes() {
 			self.buf.u8(b'-');
-			return Ok(());
+			return;
 		}
 
 		// "[rasant@0 error=\"timeout reading from socket\" items=1120213 done=3493 extra=\"\\[1, 2, 3, 4, 5\\]\" more_extra=\"{{\\\"lala\\\": 1, \\\"lele\\\": 2}}\"]"
@@ -429,26 +479,23 @@ impl Syslog {
 			self.buf.space();
 			self.buf.str(key);
 			self.buf.u8(b'=');
-			self.write_buf_value_5424(update, &val)?;
+			self.write_value_5424(update, &val);
 			self.buf.u8(b']');
 		}
-
-		Ok(())
 	}
 
-	// Serializes all attributes as text into the write buffer.
+	// Serializes all attributes as text into the output buffer.
 	// These are rendered in plaintext, as part of the message, as older syslog versions
-	// have no support for structured data.
-	fn write_buf_attributes_text(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
+	// don't support for structured data.
+	#[inline]
+	fn write_attributes_text(&mut self, update: &sink::LogUpdate) {
 		// TODO: handle escaping?
 		for (key, val) in update.attribute_iter() {
 			self.buf.space();
 			self.buf.str(key);
 			self.buf.u8(b'=');
-			write!(self.buf, "{}", val).unwrap();
+			self.write_value(update, &val);
 		}
-
-		Ok(())
 	}
 }
 
@@ -466,7 +513,7 @@ impl sink::Sink for Syslog {
 				self.buf.dec_u64(&((self.facility_mask + update.level().syslog_severity()) as u64));
 				self.buf.str(">1 ");
 
-				update.when().write(&mut self.buf, &ntime::Format::Rfc3339(ntime::Timezone::Utc, ntime::Precision::Nanoseconds))?;
+				self.buf.timestamp(update.when(), &ntime::Format::Rfc3339(ntime::Timezone::Utc, ntime::Precision::Nanoseconds));
 
 				self.buf.space();
 				self.buf.string(&self.hostname);
@@ -476,12 +523,12 @@ impl sink::Sink for Syslog {
 				self.buf.dec_u64(&(self.process_id as u64));
 				self.buf.str(" - ");
 
-				self.write_buf_attributes_5424(update)?;
+				self.write_attributes_5424(update);
 				self.buf.space();
 
 				self.buf.str_escaped(update.message(), &Encoding::Utf8Bom);
 				if self.format == SyslogFormat::Rfc5424Full {
-					self.write_buf_attributes_text(update)?;
+					self.write_attributes_text(update);
 				}
 			}
 			SyslogFormat::Rfc3164 => {
@@ -489,7 +536,7 @@ impl sink::Sink for Syslog {
 				self.buf.dec_u64(&((self.facility_mask + update.level().syslog_severity()) as u64));
 				self.buf.u8(b'>');
 
-				update.when().write(&mut self.buf, &ntime::Format::Rfc3164(ntime::Timezone::Local))?;
+				self.buf.timestamp(update.when(), &ntime::Format::Rfc3164(ntime::Timezone::Local));
 
 				self.buf.space();
 				self.buf.string(&self.process_name);
@@ -498,12 +545,11 @@ impl sink::Sink for Syslog {
 				self.buf.str("]: ");
 				self.buf.str(update.message());
 
-				self.write_buf_attributes_text(update)?;
+				self.write_attributes_text(update);
 			}
 		}
 
-		self.writer.write_all(self.buf.as_slice())?;
-		Ok(())
+		self.writer.write(&self.buf)
 	}
 
 	fn flush(&mut self) -> io::Result<()> {

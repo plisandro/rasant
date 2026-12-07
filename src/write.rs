@@ -196,6 +196,7 @@ pub trait Writer {
 }
 
 /// An in-memory [`Writer`] intended for I/O usage.
+#[derive(Clone)]
 pub struct MemWriter {
 	buf: Vec<u8>,
 }

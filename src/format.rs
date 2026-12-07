@@ -180,14 +180,6 @@ impl Formatter {
 		}
 	}
 
-	/// Serializes a formatted [`LogUpdate`] into a [`u8`] [`Vec`]
-	pub fn as_bytes(&mut self, update: &LogUpdate) -> Vec<u8> {
-		let mut buf = MemWriter::new();
-
-		self.write(&mut buf, update);
-		buf.into_vec()
-	}
-
 	/// Serializes a formatted [`LogUpdate`] into a [`String`].
 	pub fn as_string(&mut self, update: &LogUpdate) -> String {
 		let mut buf = MemWriter::new();

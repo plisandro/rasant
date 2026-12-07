@@ -21,9 +21,10 @@ use std::io;
 use std::sync::{Arc, Mutex};
 
 use crate::attributes;
-use crate::constant::{ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE, DEFAULT_CAPACITY};
+use crate::constant::{ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE};
 use crate::format;
 use crate::sink;
+use crate::write::{MemWriter, Writer};
 
 /// Configuration struct for an [`Memory`] [`sink`].
 pub struct MemoryConfig {
@@ -37,25 +38,26 @@ pub struct MemoryConfig {
 	pub mock_trace: bool,
 }
 
-/// Container for [`Memory`] [`sink`] output.
+/// Container for [`Memory`] [`sink`] output, intended to inspect
+/// sink contents within tests et al.
 pub struct MemoryOutput {
-	/// [`std::sync::Arc`]ed and [`std::sync::Mutex`]ed [`Vec<u8>`] output buffer.
-	out: Arc<Mutex<Vec<u8>>>,
+	/// [`std::sync::Arc`]ed and [`std::sync::Mutex`]ed [`MemWriter`] output buffer.
+	buf: Arc<Mutex<MemWriter>>,
 }
 
 impl MemoryOutput {
-	fn new(out: &Arc<Mutex<Vec<u8>>>) -> Self {
-		Self { out: out.clone() }
+	fn new(out: &Arc<Mutex<MemWriter>>) -> Self {
+		Self { buf: out.clone() }
 	}
 
 	/// Returns the buffer contents as a [`Vec<u8>`].
 	pub fn as_bytes(&self) -> Vec<u8> {
-		self.out.lock().unwrap().clone()
+		self.buf.lock().unwrap().clone().into_vec()
 	}
 
 	/// Returns the buffer contents as a [`String`].
 	pub fn as_string(&self) -> String {
-		String::from_utf8(self.out.lock().unwrap().clone()).expect("invalid UTF-8 contents for Memory sink")
+		String::from_utf8(self.as_bytes()).expect("invalid UTF-8 contents for Memory sink")
 	}
 }
 
@@ -78,7 +80,7 @@ impl Default for MemoryConfig {
 pub struct Memory {
 	name: String,
 	formatter: format::Formatter,
-	out: Arc<Mutex<Vec<u8>>>,
+	buf: Arc<Mutex<MemWriter>>,
 	frozen_now: Option<ntime::Timestamp>,
 	frozen_now_tick: Option<ntime::Duration>,
 	frozen_trace_filename: Option<&'static str>,
@@ -94,7 +96,7 @@ impl Memory {
 		Self {
 			name: format!("{} log string", conf.type_str),
 			formatter,
-			out: Arc::new(Mutex::new(Vec::with_capacity(DEFAULT_CAPACITY))),
+			buf: Arc::new(Mutex::new(MemWriter::new())),
 			frozen_now: if conf.mock_time {
 				// 2026-03-04 15:10:15 GMT
 				Some(ntime::Timestamp::from_secs(1772637015))
@@ -110,12 +112,12 @@ impl Memory {
 
 	/// Returns a [`MemoryOutput`] with contents for the sink.
 	pub fn output(&self) -> MemoryOutput {
-		MemoryOutput::new(&self.out)
+		MemoryOutput::new(&self.buf)
 	}
 
 	/// Clears the underlying [`&[u8]`] buffer for this sink.
 	pub fn clear(&mut self) {
-		self.out.lock().unwrap().clear();
+		(*self.buf.lock().unwrap()).clear();
 	}
 
 	#[inline]
@@ -130,9 +132,13 @@ impl sink::Sink for Memory {
 	}
 
 	fn log(&mut self, update: &sink::LogUpdate) -> io::Result<()> {
-		let mut out = self.out.lock().unwrap();
+		let mut buf = self.buf.lock().unwrap();
 
-		let entry = if self.has_mocks() {
+		if buf.len() != 0 {
+			buf.bytes(self.formatter.delimiter());
+		}
+
+		if self.has_mocks() {
 			// apply mocks
 			update.copy_attributes_into(&mut self.mock_attributes);
 
@@ -155,15 +161,11 @@ impl sink::Sink for Memory {
 				};
 			}
 
-			self.formatter.as_bytes(&sink::LogUpdate::from((&when, update.level, update.depth, update.msg, &self.mock_attributes)))
+			self.formatter
+				.write(&mut *buf, &sink::LogUpdate::from((&when, update.level, update.depth, update.msg, &self.mock_attributes)));
 		} else {
-			self.formatter.as_bytes(update)
+			self.formatter.write(&mut *buf, update);
 		};
-
-		if !out.is_empty() {
-			out.extend_from_slice(self.formatter.delimiter());
-		}
-		out.extend(entry);
 
 		if let Some(now) = &mut (self.frozen_now) {
 			if let Some(tick) = self.frozen_now_tick {
