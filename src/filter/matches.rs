@@ -1,4 +1,4 @@
-//! Log update matchers [filter][Filter] module.
+//! Log update matchers [`Filter`] module.
 //!
 //! Provides log update filters matching substrings in the message body,
 //! presence of attributes keys, and attribute value contents.
@@ -12,7 +12,7 @@ use std::slice;
 use std::string;
 
 use crate::attributes;
-use crate::filter::Filter;
+use crate::filter::{Filter, FilterResult};
 use crate::log_update::LogUpdate;
 
 /// Configuration struct for a log message [`Filter`].
@@ -56,27 +56,27 @@ impl Filter for Message {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> FilterResult {
 		match self.match_all {
 			true => {
 				if !self.has.iter().all(|x| update.message().contains((*x).as_str())) {
-					return false;
+					return Ok(false);
 				}
 				if !self.has_not.iter().all(|x| !update.message().contains((*x).as_str())) {
-					return false;
+					return Ok(false);
 				}
 			}
 			false => {
 				if !self.has.is_empty() && !self.has.iter().any(|x| update.message().contains((*x).as_str())) {
-					return false;
+					return Ok(false);
 				}
 				if !self.has_not.is_empty() && !self.has_not.iter().any(|x| !update.message().contains((*x).as_str())) {
-					return false;
+					return Ok(false);
 				}
 			}
 		}
 
-		true
+		Ok(true)
 	}
 }
 
@@ -121,7 +121,7 @@ impl Filter for AttributeKey {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> FilterResult {
 		let mut has_matches: usize = 0;
 		let mut has_not_matches: usize = 0;
 
@@ -131,7 +131,7 @@ impl Filter for AttributeKey {
 		}
 		has_not_matches = self.has_not.len() - has_not_matches;
 
-		match self.match_all {
+		let res = match self.match_all {
 			true => has_matches == self.has.len() && has_not_matches == self.has_not.len(),
 			false => {
 				let mut res = true;
@@ -144,7 +144,9 @@ impl Filter for AttributeKey {
 
 				res
 			}
-		}
+		};
+
+		Ok(res)
 	}
 }
 
@@ -196,12 +198,12 @@ impl Filter for AttributeValue {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, update: &LogUpdate) -> bool {
+	fn pass(&mut self, update: &LogUpdate) -> FilterResult {
 		let Some((val, _)) = update.attribute_get(self.key.as_str()) else {
-			return false;
+			return Ok(false);
 		};
 		if self.has.is_empty() && self.has_not.is_empty() {
-			return true;
+			return Ok(true);
 		}
 
 		// TODO: optimize?
@@ -234,10 +236,10 @@ impl Filter for AttributeValue {
 			}
 		}
 
-		match self.match_all {
+		Ok(match self.match_all {
 			true => (has_matches == self.has.len()) && (has_not_matches == self.has_not.len()),
 			false => (!self.has.is_empty() && has_matches > 0) || (!self.has_not.is_empty() && has_not_matches > 0),
-		}
+		})
 	}
 }
 
@@ -259,7 +261,7 @@ mod tests {
 			let attrs = attributes::Map::new();
 			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
-			assert_eq!(filter.pass(&update), want);
+			assert_eq!(filter.pass(&update).unwrap(), want);
 		}
 
 		run(
@@ -465,7 +467,7 @@ mod tests {
 
 			let update = LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
 
-			assert_eq!(filter.pass(&update), want);
+			assert_eq!(filter.pass(&update).unwrap(), want);
 		}
 
 		run(
@@ -580,7 +582,7 @@ mod tests {
 
 			let update = LogUpdate::from((&when, Level::Info, 0, "unused update :(", &attrs));
 
-			assert_eq!(filter.pass(&update), want);
+			assert_eq!(filter.pass(&update).unwrap(), want);
 		}
 
 		run(

@@ -1,4 +1,4 @@
-//! Level [filter][Filter] module.
+//! Level [`Filter`] module.
 //!
 //! Allows to filter log updates by level.
 //!
@@ -8,7 +8,7 @@
 
 use std::string;
 
-use crate::filter::Filter;
+use crate::filter::{Filter, FilterResult};
 use crate::level::Level;
 use crate::log_update::LogUpdate;
 
@@ -40,8 +40,8 @@ impl Filter for In {
 		self.name.as_str()
 	}
 
-	fn pass<'f>(&mut self, update: &LogUpdate) -> bool {
-		self.levels.iter().any(|l| *l == *update.level())
+	fn pass<'f>(&mut self, update: &LogUpdate) -> FilterResult {
+		Ok(self.levels.iter().any(|l| *l == *update.level()))
 	}
 }
 
@@ -72,7 +72,8 @@ mod tests {
 		] {
 			let (level, want): (Level, bool) = tc;
 
-			assert_eq!(filter.pass(&LogUpdate::from((&Timestamp::now(), level, 0, "this is a test log", &attributes::Map::new()))), want);
+			let got = filter.pass(&LogUpdate::from((&Timestamp::now(), level, 0, "this is a test log", &attributes::Map::new())));
+			assert_eq!(got.unwrap(), want);
 		}
 	}
 }

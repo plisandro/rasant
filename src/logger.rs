@@ -233,7 +233,13 @@ impl<'i> Logger {
 		let update = LogUpdate::from((&when, level, self.depth, msg, attrs as &attributes::Map));
 
 		// apply filters, if any
-		if self.filters.iter().any(|f| f.lock().unwrap().skip(&update)) {
+		if self.filters.iter().any(|f| {
+			let mut f = f.lock().unwrap();
+			match f.skip(&update) {
+				Ok(b) => b,
+				Err(e) => panic!("failed to evaluate filter {name}: {e}", name = f.name()),
+			}
+		}) {
 			return self;
 		}
 

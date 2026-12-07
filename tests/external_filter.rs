@@ -1,5 +1,5 @@
 use rasant as r;
-use rasant::filter;
+use rasant::filter::{Filter, FilterResult};
 use rasant::sink;
 use rasant::{Level, LogUpdate};
 
@@ -13,14 +13,14 @@ impl DummyFilter {
 	}
 }
 
-impl filter::Filter for DummyFilter {
+impl Filter for DummyFilter {
 	fn name(&self) -> &str {
 		"a dumb test filter"
 	}
 
-	fn pass(&mut self, _: &LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> FilterResult {
 		self.count += 1;
-		self.count % 2 == 0
+		Ok(self.count % 2 == 0)
 	}
 }
 

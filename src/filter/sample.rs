@@ -1,4 +1,4 @@
-//! Sampling [filter][Filter] module.
+//! Sampling [`Filter`] module.
 //!
 //! Sampling filters a subset of all log updates, regardless of content,
 //! and are intended for monitoring and/or statistical analysis.
@@ -7,7 +7,7 @@ use ntime;
 use ntime::{Duration, Timestamp};
 use std::string;
 
-use crate::filter::Filter;
+use crate::filter::{Filter, FilterResult};
 use crate::log_update::LogUpdate;
 use crate::types::Rand;
 
@@ -55,8 +55,8 @@ impl Filter for Random {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &LogUpdate) -> bool {
-		self.rand.next() <= self.threshold
+	fn pass(&mut self, _: &LogUpdate) -> FilterResult {
+		Ok(self.rand.next() <= self.threshold)
 	}
 }
 
@@ -89,18 +89,18 @@ impl Filter for Step {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> FilterResult {
 		if self.step == 0 {
-			return true;
+			return Ok(true);
 		}
 
 		if self.count >= (self.step - 1) {
 			self.count = 0;
-			return true;
+			return Ok(true);
 		}
 
 		self.count += 1;
-		false
+		Ok(false)
 	}
 }
 
@@ -146,9 +146,9 @@ impl Filter for RandomStep {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> FilterResult {
 		if self.step == 0 {
-			return true;
+			return Ok(true);
 		}
 		let res = self.count == self.target;
 
@@ -159,7 +159,7 @@ impl Filter for RandomStep {
 			self.count += 1;
 		}
 
-		res
+		Ok(res)
 	}
 }
 
@@ -198,9 +198,9 @@ impl Filter for Burst {
 		self.name.as_str()
 	}
 
-	fn pass(&mut self, _: &LogUpdate) -> bool {
+	fn pass(&mut self, _: &LogUpdate) -> FilterResult {
 		if self.period == Duration::from_millis(0) {
-			return true;
+			return Ok(true);
 		}
 
 		let now = Timestamp::now();
@@ -210,11 +210,11 @@ impl Filter for Burst {
 		}
 
 		if self.period_count >= self.max_updates {
-			return false;
+			return Ok(false);
 		}
 
 		self.period_count += 1;
-		true
+		Ok(true)
 	}
 }
 /* ----------------------- Tests ----------------------- */
@@ -238,7 +238,7 @@ mod random {
 
 		let mut got: Vec<usize> = Vec::new();
 		for i in 0..50 {
-			if filter.pass(&update) {
+			if filter.pass(&update).unwrap() {
 				got.push(i + 1);
 			}
 		}
@@ -268,7 +268,7 @@ mod step {
 
 		let mut got: Vec<usize> = Vec::new();
 		for i in 0..15 {
-			if filter.pass(&update) {
+			if filter.pass(&update).unwrap() {
 				got.push(i + 1);
 			}
 		}
@@ -298,7 +298,7 @@ mod random_step {
 
 		let mut got: Vec<usize> = Vec::new();
 		for i in 0..50 {
-			if filter.pass(&update) {
+			if filter.pass(&update).unwrap() {
 				got.push(i + 1);
 			}
 		}
@@ -332,7 +332,7 @@ mod burst {
 
 		let mut got: Vec<usize> = Vec::new();
 		for i in 0..15 {
-			if filter.pass(&update) {
+			if filter.pass(&update).unwrap() {
 				got.push(i + 1);
 			}
 			sleep::millis(10);
