@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use crate::attributes;
 use crate::attributes::Value;
 use crate::constant::{ATTRIBUTE_KEY_ERROR, ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
-use crate::filter;
+use crate::filter::Filter;
 use crate::format;
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
 use crate::queue;
 use crate::sink;
-use crate::types::{FilterRef, SinkRef};
+use crate::types::SinkRef;
+use crate::wrapper::filter::{FilterSource, WrappedFilter, WrappedFilterResult};
 
 /// A global refcount of active [`Logger`]s.
 pub static GLOBAL_ACTIVE_LOGGERS: AtomicUsize = AtomicUsize::new(0);
@@ -26,7 +27,7 @@ pub struct Logger {
 	is_async: bool,
 	attributes: attributes::Map,
 	sinks: Vec<SinkRef>,
-	filters: Vec<FilterRef>,
+	filters: Vec<Arc<Mutex<WrappedFilter>>>,
 	common_attributes: attributes::Map,
 }
 
@@ -157,17 +158,42 @@ impl<'i> Logger {
 		self
 	}
 
-	/// Adds a new logging [`filter`] to the [`Logger`] instance.
+	/// Adds a new logging [`Filter`] to the [`Logger`] instance.
 	///
-	/// Note that [`filter`]s are evaluated at logging time, and will introduce
+	/// Note that [`Filter`]s are evaluated at logging time, and will introduce
 	/// latency regardless of whether the [`Logger`] is async or not.
-	pub fn add_filter<T: filter::Filter + Send + 'static>(&mut self, filter: T) -> &mut Self {
-		let name: String = filter.name().into();
-		self.filters.push(Arc::new(Mutex::new(Box::new(filter))));
+	pub fn add_filter<T: Filter + Send + 'static>(&mut self, source: impl FilterSource<T>) -> &mut Self {
+		let wfilter = match WrappedFilter::new(source) {
+			Ok(res) => res,
+			Err(e) => panic!("failed to add logging filter: {e}"),
+		};
+
+		if wfilter.disabled() {
+			if self.has_sinks() {
+				self.trace_with(
+					"new log filter failed to intialiize",
+					[
+						("failure_policy", Value::from(wfilter.failure_policy().to_str())),
+						("error", Value::from(wfilter.error().map(|e| e.to_string()))),
+						("total_filters", Value::from(self.filters.len() as u64)),
+					],
+				);
+			}
+
+			return self;
+		}
 
 		if self.has_sinks() {
-			self.trace_with("added new log filter", [("name", Value::from(name)), ("total", Value::from(self.filters.len() as u64))]);
+			self.trace_with(
+				"added new log filter",
+				[
+					("name", Value::from(String::from(wfilter.name()))),
+					("failure_policy", Value::from(wfilter.failure_policy().to_str())),
+					("total_filters", Value::from(self.filters.len() as u64 + 1)),
+				],
+			);
 		}
+		self.filters.push(Arc::new(Mutex::new(wfilter)));
 
 		self
 	}
@@ -232,15 +258,57 @@ impl<'i> Logger {
 		let when = Timestamp::now();
 		let update = LogUpdate::from((&when, level, self.depth, msg, attrs as &attributes::Map));
 
-		// apply filters, if any
-		if self.filters.iter().any(|f| {
-			let mut f = f.lock().unwrap();
-			match f.skip(&update) {
-				Ok(b) => b,
-				Err(e) => panic!("failed to evaluate filter {name}: {e}", name = f.name()),
+		// check update against filters, if any.
+		let mut i: usize = 0;
+		while i < self.filters.len() {
+			let mut disabled = false;
+			let mut skip = false;
+
+			{
+				let mut wf = self.filters[i].lock().unwrap();
+				match wf.disabled() {
+					true => disabled = true,
+					false => match wf.skip(&update) {
+						Err(e) => {
+							panic!("failed to evaluate filter \"{name}\": {e}", name = wf.name());
+						}
+						Ok(r) => match r {
+							WrappedFilterResult::Pass => skip = false,
+							WrappedFilterResult::Skip => skip = true,
+							WrappedFilterResult::Disabled => {
+								// a failure has disabled this filter :( log it here; other Loggers will later
+								// deal with cleanup through the filters' disabled() status, so we don't get
+								// multiple trace updates.
+								disabled = true;
+								// TODO: fix logging within logging!
+								/*
+								{
+									self.trace_with(
+										"log filter disabled",
+										[
+											("name", Value::from(String::from(wf.name()))),
+											("failure_policy", Value::from(wf.failure_policy().to_str())),
+											// TODO: rework once Errors are supported as Values.
+											("error", Value::from(wf.error().map(|e| e.to_string()))),
+											("total_filters", Value::from(self.filters.len() as u64)),
+										],
+									);
+								}
+								*/
+							}
+						},
+					},
+				};
 			}
-		}) {
-			return self;
+
+			if skip {
+				return self;
+			}
+
+			match disabled {
+				true => _ = self.filters.remove(i),
+				false => i += 1,
+			};
 		}
 
 		// if we're about to panic, parse the message before attempting to
@@ -710,6 +778,87 @@ mod formatting {
 				let got = mem_sink_output.as_string();
 				assert_eq!(got, tc.want, "{}", tc.name);
 			});
+		}
+	}
+}
+
+#[cfg(test)]
+mod filters {
+	use super::*;
+
+	use crate::FilterFailurePolicy;
+	use crate::filter::FilterError;
+	use crate::test_helpers::filter::DummyFilter;
+
+	#[test]
+	fn add_ok() {
+		let mut log = Logger::new();
+		log.add_filter(DummyFilter { skip_res: true, skip_err: false });
+		assert_eq!(log.filters.len(), 1);
+	}
+
+	#[test]
+	#[should_panic(expected = "failed to add logging filter: oh no!")]
+	fn add_broken() {
+		let mut log = Logger::new();
+		log.add_filter(Err::<DummyFilter, FilterError>(FilterError::from("oh no!")));
+	}
+
+	#[test]
+	fn add_broken_disabled() {
+		let mut log = Logger::new();
+		log.add_filter((Err::<DummyFilter, FilterError>(FilterError::from("oh no a broken Filter")), FilterFailurePolicy::Disable));
+		assert_eq!(log.filters.len(), 0);
+	}
+
+	#[test]
+	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": DummyFilter is broken")]
+	fn broken_filter_panic() {
+		let mut log = Logger::new();
+		log.set_all_levels().add_sink(sink::memory::Memory::new(sink::memory::MemoryConfig::default()));
+		log.add_filter((DummyFilter { skip_res: false, skip_err: true }, FilterFailurePolicy::Panic));
+
+		log.info("oh no");
+	}
+
+	#[test]
+	fn broken_filter_non_panic() {
+		for (policy, want_filters, want_out) in &[
+			// FilterFailurePolicy::Panic is tested by broken_filter_panic()
+			(
+				FilterFailurePolicy::Disable,
+				0,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
+				2026-03-04 15:10:17.468 [INF] testing 123",
+			),
+			(
+				FilterFailurePolicy::Pass,
+				1,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
+				2026-03-04 15:10:17.468 [INF] testing 123",
+			),
+			(
+				FilterFailurePolicy::Skip,
+				1,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187",
+			),
+		] {
+			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
+				mock_time: true,
+				..sink::memory::MemoryConfig::default()
+			});
+			let mem_sink_output = mem_sink.output();
+
+			let mut log = Logger::new();
+			log.set_all_levels().add_sink(mem_sink);
+			log.add_filter((DummyFilter { skip_res: false, skip_err: true }, policy.clone()));
+			log.info("testing 123");
+
+			assert_eq!(log.filters.len(), *want_filters);
+			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected \"{want_out:?}\" for {policy:?}");
 		}
 	}
 }

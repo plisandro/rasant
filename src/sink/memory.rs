@@ -95,7 +95,7 @@ impl Memory {
 		let formatter = format::Formatter::new(conf.formatter_cfg);
 
 		Self {
-			name: format!("{} log string", conf.type_str),
+			name: format!("{} log sink", conf.type_str),
 			formatter,
 			buf: Arc::new(Mutex::new(MemWriter::new())),
 			frozen_now: if conf.mock_time {

@@ -35,7 +35,7 @@ fn async_trace() {
 
 	// collect result only after all loggers are dropped, as we'll race the output otherwise
 	let got = mem_sink_output.as_string();
-	let want = "2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log string\" total=1 async=false caller_filename=\"src/some_file.rs\" caller_line=567\n\
+	let want = "2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/some_file.rs\" caller_line=567\n\
 	            2026-03-04 15:10:16.234 [TRA] enabled async log updates total_async_loggers=1 caller_filename=\"src/some_file.rs\" caller_line=577\n\
 				2026-03-04 15:10:17.468 [INF] root test info\n\
 				2026-03-04 15:10:18.702 [WRN] root test warn\n\
