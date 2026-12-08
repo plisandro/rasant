@@ -379,10 +379,12 @@ mod level;
 mod log_update;
 mod logger;
 mod macros;
+mod policy;
 mod queue;
 #[cfg(test)]
 mod test_helpers;
 mod types;
+mod wrapper;
 mod write;
 
 // Public exported symbols
@@ -399,3 +401,4 @@ pub use log_update::{LogDepth, LogUpdate};
 pub use logger::Logger;
 /// `ntime` formatting enums, re-exported for convenience.
 pub use ntime::{Format as TimeFormat, Precision as TimePrecision, Timezone as TimeTimezone};
+pub use policy::FilterFailurePolicy;

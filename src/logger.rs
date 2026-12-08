@@ -7,13 +7,14 @@ use std::sync::{Arc, Mutex};
 use crate::attributes;
 use crate::attributes::Value;
 use crate::constant::{ATTRIBUTE_KEY_ERROR, ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
-use crate::filter;
+use crate::filter::Filter;
 use crate::format;
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
 use crate::queue;
 use crate::sink;
-use crate::types::{FilterRef, SinkRef};
+use crate::types::SinkRef;
+use crate::wrapper::{FilterSource, WrappedFilter};
 
 /// A global refcount of active [`Logger`]s.
 pub static GLOBAL_ACTIVE_LOGGERS: AtomicUsize = AtomicUsize::new(0);
@@ -26,7 +27,7 @@ pub struct Logger {
 	is_async: bool,
 	attributes: attributes::Map,
 	sinks: Vec<SinkRef>,
-	filters: Vec<FilterRef>,
+	filters: Vec<Arc<Mutex<WrappedFilter>>>,
 	common_attributes: attributes::Map,
 }
 
@@ -157,13 +158,17 @@ impl<'i> Logger {
 		self
 	}
 
-	/// Adds a new logging [`filter`] to the [`Logger`] instance.
+	/// Adds a new logging [`Filter`] to the [`Logger`] instance.
 	///
-	/// Note that [`filter`]s are evaluated at logging time, and will introduce
+	/// Note that [`Filter`]s are evaluated at logging time, and will introduce
 	/// latency regardless of whether the [`Logger`] is async or not.
-	pub fn add_filter<T: filter::Filter + Send + 'static>(&mut self, filter: T) -> &mut Self {
-		let name: String = filter.name().into();
-		self.filters.push(Arc::new(Mutex::new(Box::new(filter))));
+	pub fn add_filter<T: Filter + Send + 'static>(&mut self, source: impl FilterSource<T>) -> &mut Self {
+		let wfilter = match WrappedFilter::new(source) {
+			Ok(wf) => wf,
+			Err(e) => panic!("failed to add logging filter: {e}"),
+		};
+		let name: String = wfilter.name().into();
+		self.filters.push(Arc::new(Mutex::new(wfilter)));
 
 		if self.has_sinks() {
 			self.trace_with("added new log filter", [("name", Value::from(name)), ("total", Value::from(self.filters.len() as u64))]);
