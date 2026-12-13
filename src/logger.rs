@@ -171,7 +171,7 @@ impl<'i> Logger {
 		if wfilter.disabled() {
 			if self.has_sinks() {
 				self.trace_with(
-					"new log filter failed to intialiize",
+					"new log filter failed to initialize",
 					[
 						("failure_policy", Value::from(wfilter.failure_policy().to_str())),
 						("error", Value::from(wfilter.error().map(|e| e.to_string()))),
@@ -263,15 +263,14 @@ impl<'i> Logger {
 		while i < self.filters.len() {
 			let mut disabled = false;
 			let mut skip = false;
+			let mut panic: Option<String> = None;
 
 			{
 				let mut wf = self.filters[i].lock().unwrap();
 				match wf.disabled() {
 					true => disabled = true,
 					false => match wf.skip(&update) {
-						Err(e) => {
-							panic!("failed to evaluate filter \"{name}\": {e}", name = wf.name());
-						}
+						Err(e) => panic = Some(format!("failed to evaluate filter \"{name}\": {e}", name = wf.name())),
 						Ok(r) => match r {
 							WrappedFilterResult::Pass => skip = false,
 							WrappedFilterResult::Skip => skip = true,
@@ -301,6 +300,9 @@ impl<'i> Logger {
 				};
 			}
 
+			if let Some(msg) = panic {
+				panic!("{}", msg);
+			}
 			if skip {
 				return self;
 			}
@@ -788,12 +790,12 @@ mod filters {
 
 	use crate::FilterFailurePolicy;
 	use crate::filter::FilterError;
-	use crate::test_helpers::filter::DummyFilter;
+	use crate::test_helpers::filter::{MockFilter, MockFilterResult};
 
 	#[test]
 	fn add_ok() {
 		let mut log = Logger::new();
-		log.add_filter(DummyFilter { skip_res: true, skip_err: false });
+		log.add_filter(MockFilter::new(MockFilterResult::Skip));
 		assert_eq!(log.filters.len(), 1);
 	}
 
@@ -801,22 +803,32 @@ mod filters {
 	#[should_panic(expected = "failed to add logging filter: oh no!")]
 	fn add_broken() {
 		let mut log = Logger::new();
-		log.add_filter(Err::<DummyFilter, FilterError>(FilterError::from("oh no!")));
+		log.add_filter(Err::<MockFilter, FilterError>(FilterError::from("oh no!")));
 	}
 
 	#[test]
 	fn add_broken_disabled() {
 		let mut log = Logger::new();
-		log.add_filter((Err::<DummyFilter, FilterError>(FilterError::from("oh no a broken Filter")), FilterFailurePolicy::Disable));
+		log.add_filter((Err::<MockFilter, FilterError>(FilterError::from("oh no a broken Filter")), FilterFailurePolicy::Disable));
 		assert_eq!(log.filters.len(), 0);
 	}
 
 	#[test]
-	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": DummyFilter is broken")]
-	fn broken_filter_panic() {
+	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": MockFilter is broken")]
+	fn panic_filter_error() {
 		let mut log = Logger::new();
-		log.set_all_levels().add_sink(sink::memory::Memory::new(sink::memory::MemoryConfig::default()));
-		log.add_filter((DummyFilter { skip_res: false, skip_err: true }, FilterFailurePolicy::Panic));
+		log.set_all_levels().add_sink(sink::black_hole::default());
+		log.add_filter((MockFilter::new(MockFilterResult::Error), FilterFailurePolicy::Panic));
+
+		log.info("oh no");
+	}
+
+	#[test]
+	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": caught unwinding panic \"MockFilter panic\"")]
+	fn panic_filter_panic() {
+		let mut log = Logger::new();
+		log.set_all_levels().add_sink(sink::black_hole::default());
+		log.add_filter((MockFilter::new(MockFilterResult::Panic), FilterFailurePolicy::Panic));
 
 		log.info("oh no");
 	}
@@ -854,7 +866,7 @@ mod filters {
 
 			let mut log = Logger::new();
 			log.set_all_levels().add_sink(mem_sink);
-			log.add_filter((DummyFilter { skip_res: false, skip_err: true }, policy.clone()));
+			log.add_filter((MockFilter::new(MockFilterResult::Error), *policy));
 			log.info("testing 123");
 
 			assert_eq!(log.filters.len(), *want_filters);

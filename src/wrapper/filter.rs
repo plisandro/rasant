@@ -1,5 +1,8 @@
 //! Wrapper for [`Filter`]s, tracking policies and status.
 
+use std::any::Any;
+use std::panic;
+
 use crate::filter::{Filter, FilterError, FilterResult};
 use crate::policy::FilterFailurePolicy;
 
@@ -34,7 +37,7 @@ impl<T: Filter> FilterSource<T> for (T, FilterFailurePolicy) {
 	}
 
 	fn policy(&self) -> FilterFailurePolicy {
-		self.1.clone()
+		self.1
 	}
 }
 
@@ -52,12 +55,13 @@ impl<T: Filter> FilterSource<T> for (Result<T, FilterError>, FilterFailurePolicy
 	}
 
 	fn policy(&self) -> FilterFailurePolicy {
-		self.1.clone()
+		self.1
 	}
 }
 
 /// A [`Filter`] wrapper.
 pub struct WrappedFilter {
+	name: String,
 	filter: Result<Box<dyn Filter + Send>, FilterError>,
 	policy: FilterFailurePolicy,
 }
@@ -68,9 +72,17 @@ impl WrappedFilter {
 		let policy = src.policy();
 
 		match src.into_filter_result() {
-			Ok(f) => Ok(Self { filter: Ok(Box::new(f)), policy }),
+			Ok(f) => Ok(Self {
+				name: f.name().into(),
+				filter: Ok(Box::new(f)),
+				policy,
+			}),
 			Err(e) => match policy {
-				FilterFailurePolicy::Disable => Ok(Self { filter: Err(e), policy }),
+				FilterFailurePolicy::Disable => Ok(Self {
+					name: "[disabled Filter]".into(),
+					filter: Err(e),
+					policy,
+				}),
 				_ => Err(e),
 			},
 		}
@@ -94,21 +106,43 @@ impl WrappedFilter {
 	/// Returns the [`FilterFailurePolicy`] associated with a [`WrappedFilter`]
 	#[inline(always)]
 	pub fn failure_policy(&self) -> FilterFailurePolicy {
-		self.policy.clone()
+		self.policy
 	}
 
 	/// Returns the name for the underlying [`Filter`].
 	#[inline(always)]
 	pub fn name(&self) -> &str {
-		match &self.filter {
-			Ok(f) => f.name(),
-			Err(_) => "[disabled Filter]",
+		self.name.as_str()
+	}
+
+	/// Flags the [`WrappedFilter`] as disabled because of a given [`FilterError`].
+	#[inline(always)]
+	fn disable(&mut self, err: FilterError) {
+		self.filter = Err(err);
+	}
+
+	/// Applies [`Filter`::skip()`] failure policies for a in-[`Filter`] panic.
+	#[inline(always)]
+	fn apply_skip_policy_panic(&mut self, panic_payload: &Box<dyn Any + Send>) -> Result<WrappedFilterResult, FilterError> {
+		let panic_str = if let Some(s) = panic_payload.downcast_ref::<&str>() {
+			s
+		} else if let Some(s) = panic_payload.downcast_ref::<String>() {
+			s.as_str()
+		} else {
+			"[unknown]"
+		};
+
+		self.disable(FilterError::from(format!("Filter poisoned by panic: {panic_str}")));
+
+		match self.policy {
+			FilterFailurePolicy::Disable => Ok(WrappedFilterResult::Disabled),
+			_ => Err(FilterError::from(format!("caught unwinding panic \"{panic_str}\""))),
 		}
 	}
 
-	/// Applies failure policies for a given [`Filter::skip()`] [`FilterResult`].
+	/// Applies [`Filter`::skip()`] failure policies for a [`FilterResult`].
 	#[inline(always)]
-	fn apply_skip_policy(&mut self, res: FilterResult) -> Result<WrappedFilterResult, FilterError> {
+	fn apply_skip_policy_error(&mut self, res: FilterResult) -> Result<WrappedFilterResult, FilterError> {
 		match res {
 			Ok(p) => Ok(if p { WrappedFilterResult::Skip } else { WrappedFilterResult::Pass }),
 			Err(e) => match self.policy {
@@ -116,7 +150,7 @@ impl WrappedFilter {
 				FilterFailurePolicy::Panic => Err(e),
 				// disable the filter altogether
 				FilterFailurePolicy::Disable => {
-					self.filter = Err(e);
+					self.disable(e);
 					Ok(WrappedFilterResult::Disabled)
 				}
 				// ignore the error, return "pass"
@@ -132,8 +166,11 @@ impl WrappedFilter {
 	pub fn skip(&mut self, update: &crate::LogUpdate) -> Result<WrappedFilterResult, FilterError> {
 		match self.filter {
 			Ok(ref mut f) => {
-				let res = f.skip(update);
-				self.apply_skip_policy(res)
+				let cres = panic::catch_unwind(panic::AssertUnwindSafe(|| f.skip(update)));
+				match cres {
+					Ok(res) => self.apply_skip_policy_error(res),
+					Err(perr) => self.apply_skip_policy_panic(&perr),
+				}
 			}
 			Err(_) => Ok(WrappedFilterResult::Disabled),
 		}
@@ -151,7 +188,7 @@ mod filter_wrapper {
 	use crate::LogUpdate;
 	use crate::attributes::Map;
 	use crate::level::Level;
-	use crate::test_helpers::filter::DummyFilter;
+	use crate::test_helpers::filter::{MockFilter, MockFilterResult};
 
 	#[test]
 	fn error_at_init() {
@@ -161,8 +198,8 @@ mod filter_wrapper {
 			(FilterFailurePolicy::Pass, true, false),
 			(FilterFailurePolicy::Skip, true, false),
 		] {
-			let filter_init: Result<DummyFilter, FilterError> = Err(FilterError::from("oh no"));
-			let got = WrappedFilter::new((filter_init, policy.clone()));
+			let filter_init: Result<MockFilter, FilterError> = Err(FilterError::from("oh no"));
+			let got = WrappedFilter::new((filter_init, *policy));
 
 			if *want_err {
 				assert!(got.is_err(), "expected WrappedFilter error for {policy:?}, got none");
@@ -175,27 +212,50 @@ mod filter_wrapper {
 	#[test]
 	fn policy_handling() {
 		for (filter, policy, want, want_disabled) in &[
-			(DummyFilter { skip_res: true, skip_err: false }, FilterFailurePolicy::Panic, Ok(WrappedFilterResult::Skip), false),
-			(DummyFilter { skip_res: false, skip_err: false }, FilterFailurePolicy::Disable, Ok(WrappedFilterResult::Pass), false),
-			(DummyFilter { skip_res: true, skip_err: false }, FilterFailurePolicy::Pass, Ok(WrappedFilterResult::Skip), false),
-			(DummyFilter { skip_res: false, skip_err: false }, FilterFailurePolicy::Skip, Ok(WrappedFilterResult::Pass), false),
+			// non-errors
+			(MockFilter::new(MockFilterResult::Skip), FilterFailurePolicy::Panic, Ok(WrappedFilterResult::Skip), false),
+			(MockFilter::new(MockFilterResult::Pass), FilterFailurePolicy::Disable, Ok(WrappedFilterResult::Pass), false),
+			(MockFilter::new(MockFilterResult::Skip), FilterFailurePolicy::Pass, Ok(WrappedFilterResult::Skip), false),
+			(MockFilter::new(MockFilterResult::Pass), FilterFailurePolicy::Skip, Ok(WrappedFilterResult::Pass), false),
+			// filter errors
 			(
-				DummyFilter { skip_res: false, skip_err: true },
+				MockFilter::new(MockFilterResult::Error),
 				FilterFailurePolicy::Panic,
-				Err(FilterError::from("DummyFilter is broken")),
+				Err(FilterError::from("MockFilter is broken")),
 				false,
 			),
-			(DummyFilter { skip_res: false, skip_err: true }, FilterFailurePolicy::Disable, Ok(WrappedFilterResult::Disabled), true),
-			(DummyFilter { skip_res: false, skip_err: true }, FilterFailurePolicy::Pass, Ok(WrappedFilterResult::Pass), false),
-			(DummyFilter { skip_res: false, skip_err: true }, FilterFailurePolicy::Skip, Ok(WrappedFilterResult::Skip), false),
+			(MockFilter::new(MockFilterResult::Error), FilterFailurePolicy::Disable, Ok(WrappedFilterResult::Disabled), true),
+			(MockFilter::new(MockFilterResult::Error), FilterFailurePolicy::Pass, Ok(WrappedFilterResult::Pass), false),
+			(MockFilter::new(MockFilterResult::Error), FilterFailurePolicy::Skip, Ok(WrappedFilterResult::Skip), false),
+			// filter panics
+			(
+				MockFilter::new(MockFilterResult::Panic),
+				FilterFailurePolicy::Panic,
+				Err(FilterError::from("caught unwinding panic \"MockFilter panic\"")),
+				true,
+			),
+			(MockFilter::new(MockFilterResult::Panic), FilterFailurePolicy::Disable, Ok(WrappedFilterResult::Disabled), true),
+			(
+				MockFilter::new(MockFilterResult::Panic),
+				FilterFailurePolicy::Pass,
+				Err(FilterError::from("caught unwinding panic \"MockFilter panic\"")),
+				true,
+			),
+			(
+				MockFilter::new(MockFilterResult::Panic),
+				FilterFailurePolicy::Skip,
+				Err(FilterError::from("caught unwinding panic \"MockFilter panic\"")),
+				true,
+			),
 		] {
 			let when = Timestamp::now();
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
-			let mut wf = WrappedFilter::new((filter.clone(), policy.clone())).unwrap();
+			let mut wf = WrappedFilter::new((filter.clone(), *policy)).unwrap();
 			let got = wf.skip(&update);
 
+			assert_eq!(wf.disabled(), *want_disabled, "expected WrappedFilter::disabled() = {want_disabled:?} for {filter:?} + {policy:?}");
 			if want.is_err() {
 				assert_eq!(
 					got.unwrap_err().to_string(),
@@ -204,7 +264,6 @@ mod filter_wrapper {
 				);
 			} else {
 				assert_eq!(got.unwrap(), *want.as_ref().unwrap(), "expected {want:?} for {filter:?} + {policy:?}");
-				assert_eq!(wf.disabled(), *want_disabled, "expected WrappedFilter::disabled() = {want_disabled:?} for {filter:?} + {policy:?}");
 			}
 		}
 	}

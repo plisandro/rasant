@@ -3,24 +3,27 @@
 /// Controls how Rasant behaves upon erroring [`Filter`][crate::filter::Filter]s, at
 /// either initialization or run time.
 ///
-/// Note these policies apply only to [`FilterError`][crate::filter::FilterError]s,
-/// as defined by the public filter API; panics within [`Filter`][crate::filter::Filter]s
-/// are unhandled.
+/// All policies will handle [`FilterError`][crate::filter::FilterError]s, as defined
+/// by the public filter API, but unwinding panics can only be handled by policies
+/// disabling the [`Filter`][crate::filter::Filter] altogether, or panicking the
+/// current thread.
 #[non_exhaustive]
-#[derive(Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FilterFailurePolicy {
-	/// _(Default)_ [`Filter`][crate::filter::Filter] failures at either
-	/// initialization or run time trigger a panic.
+	/// _(Default)_ [`Filter`][crate::filter::Filter] errors at initialization time,
+	/// and errors/panics at run time, trigger a panic.
 	Panic,
 	/// No-op failed [`Filter`][crate::filter::Filter]. Upon either initialization
-	/// or run time failures, the filter is disabled; checks will unconditionally
-	/// return "pass", without accessing its underlying logic.
+	/// errors, or run time errors/panics, the filter is disabled, and its
+	/// underlying logic no longer accessed.
 	Disable,
-	/// [`Filter`][crate::filter::Filter] runtime failures are ignored, and
-	/// return "pass". Has no effect on initialization errors, which will panic.
+	/// [`Filter`][crate::filter::Filter] runtime errors are ignored, and
+	/// return "pass"; panics are unhandled. Has no effect on initialization
+	/// errors, which will panic.
 	Pass,
-	/// [`Filter`][crate::filter::Filter] runtime failures are ignored, and
-	/// return "skip". Has no effect on initialization errors, which will panic.
+	/// [`Filter`][crate::filter::Filter] runtime errors are ignored, and
+	/// return "skip"; panics are unhandled. Has no effect on initialization
+	/// errors, which will panic.
 	Skip,
 }
 

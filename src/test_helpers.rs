@@ -14,30 +14,48 @@ pub mod sleep {
 pub mod filter {
 	use crate::filter::{Filter, FilterError, FilterResult};
 
-	/// A dummy testing [`Filter`]
-	#[derive(Clone, Debug)]
-	pub struct DummyFilter {
-		/// Non-error result for [`DummyFilter::skip()`].
-		pub skip_res: bool,
-		/// Whether [`DummyFilter::skip()`] returns an error or not.
-		pub skip_err: bool,
+	#[derive(Debug, Clone)]
+	pub enum MockFilterResult {
+		Skip,
+		Pass,
+		Error,
+		Panic,
 	}
 
-	impl Filter for DummyFilter {
+	/// A dummy testing [`Filter`]
+	#[derive(Clone, Debug)]
+	pub struct MockFilter {
+		/// What to return on [`MockFilter::skip()`].
+		pub skip_res: MockFilterResult,
+	}
+
+	impl MockFilter {
+		pub fn new(skip_res: MockFilterResult) -> Self {
+			MockFilter { skip_res }
+		}
+	}
+
+	impl Filter for MockFilter {
 		fn name(&self) -> &str {
 			"dummy test filter"
 		}
 
 		fn skip(&mut self, _update: &crate::LogUpdate) -> FilterResult {
-			match self.skip_err {
-				true => Err(FilterError::from("DummyFilter is broken")),
-				false => Ok(self.skip_res),
+			match self.skip_res {
+				MockFilterResult::Pass => Ok(false),
+				MockFilterResult::Skip => Ok(true),
+				MockFilterResult::Error => Err(FilterError::from("MockFilter is broken")),
+				MockFilterResult::Panic => panic!("MockFilter panic"),
 			}
 		}
 
-		// wrapped [`Filter`]s doesn't care about `pass()`... yet.
 		fn pass(&mut self, _update: &crate::LogUpdate) -> FilterResult {
-			unimplemented!("DummyFilter::pass() is currently unimplemented");
+			match self.skip_res {
+				MockFilterResult::Pass => Ok(true),
+				MockFilterResult::Skip => Ok(false),
+				MockFilterResult::Error => Err(FilterError::from("MockFilter is broken")),
+				MockFilterResult::Panic => panic!("MockFilter panic"),
+			}
 		}
 	}
 }
