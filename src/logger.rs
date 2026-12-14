@@ -12,9 +12,10 @@ use crate::format;
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
 use crate::queue;
-use crate::sink;
-use crate::types::SinkRef;
+use crate::sink::Sink;
+use crate::types::{WrappedFilterRef, WrappedSinkRef};
 use crate::wrapper::filter::{FilterSource, WrappedFilter, WrappedFilterResult};
+use crate::wrapper::sink::{SinkSource, WrappedSink, WrappedSinkResult};
 
 /// A global refcount of active [`Logger`]s.
 pub static GLOBAL_ACTIVE_LOGGERS: AtomicUsize = AtomicUsize::new(0);
@@ -26,8 +27,8 @@ pub struct Logger {
 	level: Level,
 	is_async: bool,
 	attributes: attributes::Map,
-	sinks: Vec<SinkRef>,
-	filters: Vec<Arc<Mutex<WrappedFilter>>>,
+	sinks: Vec<WrappedSinkRef>,
+	filters: Vec<WrappedFilterRef>,
 	common_attributes: attributes::Map,
 }
 
@@ -56,7 +57,7 @@ impl<'i> Logger {
 	}
 
 	/// Returns whether this [`Logger`] is enabled or not. Disabled loggers will not write to
-	/// any [`sink`], regardless of [`Level`].
+	/// any [`sink`][crate::sink], regardless of [`Level`].
 	pub fn is_enabled(&self) -> bool {
 		self.enabled
 	}
@@ -111,7 +112,7 @@ impl<'i> Logger {
 	/// Enables/disables async mode for this [`Logger`].
 	///
 	/// When async mode is enabled, log updates return immediately but are queued to
-	/// write to the [`sink`]s associated to the [`Logger`] by a separate worker thread.
+	/// write to the [`sink`][crate::sink]s associated to the [`Logger`] by a separate worker thread.
 	/// Log updates for a given [`Logger`] are guaranteed to write in order.
 	pub fn set_async(&mut self, async_writes: bool) -> &mut Self {
 		if async_writes == self.is_async {
@@ -141,18 +142,41 @@ impl<'i> Logger {
 		self
 	}
 
-	/// Adds a new logging [`sink`] to the [`Logger`] instance.
+	/// Adds a new logging [`sink`][crate::sink] to the [`Logger`] instance.
 	///
-	/// At least one [`sink`] is required for logging operations to succeed.
-	pub fn add_sink<T: sink::Sink + Send + 'static>(&mut self, sink: T) -> &mut Self {
-		// log*() locks sinks, so collect details we want to log about it beforehand
-		let name: String = sink.name().into();
+	/// At least one [`sink`][crate::sink] is required for logging operations to succeed.
+	pub fn add_sink<T: Sink + Send + 'static>(&mut self, source: impl SinkSource<T>) -> &mut Self {
+		let wsink = match WrappedSink::new(source) {
+			Ok(res) => res,
+			Err(e) => panic!("failed to add logging sink: {e}"),
+		};
 
-		self.sinks.push(Arc::new(Mutex::new(Box::new(sink))));
+		if wsink.disabled() {
+			if self.has_sinks() {
+				self.trace_with(
+					"new log sink failed to initialize",
+					[
+						("failure_policy", Value::from(wsink.failure_policy().to_str())),
+						("error", Value::from(wsink.error().map(|e| e.to_string()))),
+						("total_sinks", Value::from(self.sinks.len() as u64)),
+					],
+				);
+			}
+
+			return self;
+		}
+
+		let name = wsink.name().to_owned();
+		let failure_policy = wsink.failure_policy();
+		self.sinks.push(Arc::new(Mutex::new(wsink)));
 
 		self.trace_with(
 			"added new log sink",
-			[("name", Value::from(name)), ("total", Value::from(self.sinks.len() as u64)), ("async", Value::from(self.is_async()))],
+			[
+				("name", Value::from(name)),
+				("failure_policy", Value::from(failure_policy.to_str())),
+				("total_sinks", Value::from(self.sinks.len() as u64)),
+			],
 		);
 
 		self
@@ -310,21 +334,32 @@ impl<'i> Logger {
 		// deliver the log update - and losing ownership.
 		let panic_msg: Option<String> = if level == Level::Panic { Some(format::as_panic_string(&update)) } else { None };
 
-		for asink in self.sinks.iter() {
-			let res = match self.is_async {
-				true => {
-					queue::log(asink, &update);
-					Ok(())
+		// send log update to all sinks
+		// TODO: panic on zero enabled sinks
+		for mws in self.sinks.iter() {
+			if self.is_async {
+				queue::log(mws, &update);
+				continue;
+			}
+
+			let mut ws = mws.lock().unwrap();
+			if ws.disabled() {
+				continue;
+			}
+			match ws.log(&update) {
+				Err(e) => {
+					let name = ws.name().to_owned();
+					drop(ws);
+
+					let loc = panic::Location::caller();
+					panic!("failed to log update {update:?} on sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
 				}
-				false => asink.lock().unwrap().log(&update),
-			};
-			if let Err(e) = res {
-				panic!(
-					"failed to log update {update:?} on sink {name} at \"{file}\", line {line}: {e}",
-					name = asink.lock().unwrap().name(),
-					file = loc.file(),
-					line = loc.line()
-				);
+				Ok(r) => match r {
+					WrappedSinkResult::Ok => (),
+					WrappedSinkResult::Disabled => {
+						// TODO: log sink failure
+					}
+				},
 			}
 		}
 
@@ -451,30 +486,36 @@ impl<'i> Logger {
 		panic!(r"rasant::logger::Logger::panic_with() didn't panic properly ¯\_(ツ)_/¯")
 	}
 
-	/// Flushes all pending writes on [`sink`]s for this [`Logger`].
+	/// Flushes all pending writes on [`sink`][crate::sink]s for this [`Logger`].
 	///
 	/// If async mode is enabled, flushing is deferred via the same queue used to write
 	/// log messages. The method will not lock, and return immediately, but actual flushes
 	/// will materialize later.
 	pub fn flush(&mut self) -> &Self {
-		for asink in self.sinks.iter() {
-			// TODO: fix logging.
-			//let name = asink.lock().unwrap().as_mut().name();
-			let res = match self.is_async {
-				true => {
-					queue::flush(asink);
-					Ok(())
+		for mws in self.sinks.iter() {
+			if self.is_async {
+				queue::flush(mws);
+				continue;
+			}
+
+			let mut ws = mws.lock().unwrap();
+			if ws.disabled() {
+				continue;
+			}
+			match ws.flush() {
+				Err(e) => {
+					let name = ws.name().to_owned();
+					drop(ws);
+
+					let loc = panic::Location::caller();
+					panic!("failed to flush sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
 				}
-				false => asink.lock().unwrap().flush(),
-			};
-			if let Err(e) = res {
-				let loc = panic::Location::caller();
-				panic!(
-					"failed to flush logger sink {name} at \"{file}\", line {line}: {e}",
-					name = asink.lock().unwrap().name(),
-					file = loc.file(),
-					line = loc.line()
-				);
+				Ok(r) => match r {
+					WrappedSinkResult::Ok => (),
+					WrappedSinkResult::Disabled => {
+						// TODO: log sink failure
+					}
+				},
 			}
 		}
 
@@ -525,9 +566,10 @@ impl Drop for Logger {
 
 #[cfg(test)]
 mod basic {
-	use crate::constant::MAX_LOGGER_DEPTH;
-
 	use super::*;
+
+	use crate::constant::MAX_LOGGER_DEPTH;
+	use crate::sink;
 
 	#[test]
 	#[should_panic]
@@ -566,6 +608,8 @@ mod basic {
 #[cfg(test)]
 mod log_disabling {
 	use super::*;
+
+	use crate::sink;
 
 	#[test]
 	fn basic() {
@@ -614,7 +658,9 @@ mod log_disabling {
 #[cfg(test)]
 mod attribute_handling {
 	use super::*;
+
 	use crate::attributes::Scalar;
+	use crate::sink;
 
 	#[test]
 	fn set_casting() {
@@ -661,10 +707,11 @@ mod attribute_handling {
 
 #[cfg(test)]
 mod formatting {
-	use crate::console;
-
 	use super::*;
 	use std::io::{Error, ErrorKind};
+
+	use crate::console;
+	use crate::sink;
 
 	#[test]
 	fn color_formatted_output() {
@@ -781,8 +828,9 @@ mod formatting {
 mod filters {
 	use super::*;
 
-	use crate::FilterFailurePolicy;
 	use crate::filter::FilterError;
+	use crate::policy::FilterFailurePolicy;
+	use crate::sink;
 	use crate::test_helpers::filter::{MockFilter, MockFilterResult};
 
 	#[test]
@@ -832,20 +880,20 @@ mod filters {
 			// FilterFailurePolicy::Panic is tested by broken_filter_panic()
 			(
 				FilterFailurePolicy::Disable,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=211\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(
 				FilterFailurePolicy::Pass,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=211\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(
 				FilterFailurePolicy::Skip,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187",
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=211",
 			),
 		] {
 			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
@@ -859,7 +907,7 @@ mod filters {
 			log.add_filter((MockFilter::new(MockFilterResult::Error), *policy));
 			log.info("testing 123");
 
-			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected \"{want_out:?}\" for {policy:?}");
+			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected {want_out:?} for {policy:?}");
 		}
 	}
 }

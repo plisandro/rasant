@@ -9,14 +9,15 @@ use crate::attributes;
 use crate::constant::{DEFAULT_CAPACITY, THREAD_FINALIZE_TIMEOUT};
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
-use crate::types::{CachePadded, SinkRef};
+use crate::types::{CachePadded, WrappedSinkRef};
+use crate::wrapper::sink::WrappedSinkResult;
 
 static GLOBAL_ASYNC_HANDLER: LazyLock<AsyncHandler> = LazyLock::new(AsyncHandler::new);
 
 // Encapsulates all supported asynchronous operations, so they can be reused without heap reallocs.
 pub struct AsyncSinkOp {
 	// Target sink for this operation.
-	sink: Option<SinkRef>,
+	sink: Option<WrappedSinkRef>,
 
 	// Whether the operation is a log sink flush.
 	flush: bool,
@@ -53,7 +54,7 @@ impl<'i> AsyncSinkOp {
 		self.sink = None;
 	}
 
-	pub fn get_flush(&self) -> Option<SinkRef> {
+	pub fn get_flush(&self) -> Option<WrappedSinkRef> {
 		match self.sink {
 			None => None,
 			Some(ref sink) => match self.flush {
@@ -63,7 +64,7 @@ impl<'i> AsyncSinkOp {
 		}
 	}
 
-	pub fn get_log_update<'f>(&'f self) -> Option<(SinkRef, LogUpdate<'f>)> {
+	pub fn get_log_update<'f>(&'f self) -> Option<(WrappedSinkRef, LogUpdate<'f>)> {
 		match self.sink {
 			None => None,
 			Some(ref sink) => match self.flush {
@@ -73,12 +74,12 @@ impl<'i> AsyncSinkOp {
 		}
 	}
 
-	pub fn set_flush(&mut self, sink: &SinkRef) {
+	pub fn set_flush(&mut self, sink: &WrappedSinkRef) {
 		self.flush = true;
 		self.sink = Some(sink.clone());
 	}
 
-	pub fn set_log_update(&mut self, sink: &SinkRef, update: &'i LogUpdate<'i>) {
+	pub fn set_log_update(&mut self, sink: &WrappedSinkRef, update: &'i LogUpdate<'i>) {
 		self.sink = Some(sink.clone());
 		self.flush = false;
 		self.when.copy_from(update.when());
@@ -126,7 +127,6 @@ impl<'i> AsyncQueueIter<'i> {
 		Some(slot)
 	}
 }
-
 impl AsyncQueue {
 	pub fn new() -> Self {
 		let mut pool: Vec<UnsafeCell<AsyncSinkOp>> = Vec::with_capacity(DEFAULT_CAPACITY);
@@ -212,11 +212,11 @@ impl AsyncQueue {
 		}
 	}
 
-	pub fn push_flush(&self, sink: &SinkRef) -> bool {
+	pub fn push_flush(&self, sink: &WrappedSinkRef) -> bool {
 		self.push(|op| op.set_flush(sink))
 	}
 
-	pub fn push_log_update(&self, sink: &SinkRef, update: &LogUpdate) -> bool {
+	pub fn push_log_update(&self, sink: &WrappedSinkRef, update: &LogUpdate) -> bool {
 		self.push(|op| op.set_log_update(sink, update))
 	}
 }
@@ -292,22 +292,42 @@ impl AsyncHandler {
 
 				let mut ops = pop_queue.iter();
 				while let Some(op) = ops.next() {
-					if let Some(sink) = op.get_flush() {
-						match sink.lock() {
-							Ok(mut s) => match s.flush() {
-								Ok(_) => (),
-								Err(e) => panic!("async flush on sink {name} failed: {e}", name = s.name()),
+					if let Some(mws) = op.get_flush() {
+						let mut ws = mws.lock().unwrap();
+						if ws.disabled() {
+							continue;
+						}
+						match ws.flush() {
+							Err(e) => {
+								let name = ws.name().to_owned();
+								drop(ws);
+								panic!("async flush for sink {name} failed: {e}");
+							}
+							Ok(r) => match r {
+								WrappedSinkResult::Ok => (),
+								WrappedSinkResult::Disabled => {
+									// TODO: log sink failure
+								}
 							},
-							Err(e) => panic!("failed to acquire lock on sink: {e}"),
-						};
-					} else if let Some((sink, update)) = op.get_log_update() {
-						match sink.lock() {
-							Ok(mut s) => match s.log(&update) {
-								Ok(_) => (),
-								Err(e) => panic!("async log update {update:?} on sink {name} failed: {e}", name = s.name()),
+						}
+					} else if let Some((mws, update)) = op.get_log_update() {
+						let mut ws = mws.lock().unwrap();
+						if ws.disabled() {
+							continue;
+						}
+						match ws.log(&update) {
+							Err(e) => {
+								let name = ws.name().to_owned();
+								drop(ws);
+								panic!("async log update {update:?} on sink {name} failed: {e}");
+							}
+							Ok(r) => match r {
+								WrappedSinkResult::Ok => (),
+								WrappedSinkResult::Disabled => {
+									// TODO: log sink failure
+								}
 							},
-							Err(e) => panic!("failed to acquire lock on sink: {e}"),
-						};
+						}
 					} else {
 						panic!("invalid async operation");
 					}
@@ -416,13 +436,13 @@ impl AsyncHandler {
 		}
 	}
 
-	fn log(&self, sink: &SinkRef, update: &LogUpdate) {
+	fn log(&self, sink: &WrappedSinkRef, update: &LogUpdate) {
 		self.panic_if_closed();
 		while !self.push_queue().push_log_update(sink, update) {}
 		self.wake_actuator();
 	}
 
-	fn flush(&self, sink: &SinkRef) {
+	fn flush(&self, sink: &WrappedSinkRef) {
 		self.panic_if_closed();
 		while !self.push_queue().push_flush(sink) {}
 		self.wake_actuator();
@@ -492,11 +512,11 @@ pub fn dec_refcount() {
 }
 
 /// Queues a log operation for the async handler.
-pub fn log(sink: &SinkRef, update: &LogUpdate) {
+pub fn log(sink: &WrappedSinkRef, update: &LogUpdate) {
 	(*GLOBAL_ASYNC_HANDLER).log(sink, update)
 }
 
 /// Queues a sink flush operation for the async handler.
-pub fn flush(sink: &SinkRef) {
+pub fn flush(sink: &WrappedSinkRef) {
 	(*GLOBAL_ASYNC_HANDLER).flush(sink)
 }

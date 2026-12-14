@@ -3,10 +3,14 @@ use std::ops;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use crate::sink::Sink;
+use crate::wrapper::filter::WrappedFilter;
+use crate::wrapper::sink::WrappedSink;
 
-/// An Arc'ed & Mutex'ed reference to a shared log [`Sink`].
-pub type SinkRef = Arc<Mutex<Box<dyn Sink + Send>>>;
+/// An Arc'ed & Mutex'ed reference to a shared [`WrappedFilter`].
+pub type WrappedFilterRef = Arc<Mutex<WrappedFilter>>;
+
+/// An Arc'ed & Mutex'ed reference to a shared [`WrappedSink`].
+pub type WrappedSinkRef = Arc<Mutex<WrappedSink>>;
 
 /// Rand is a 64-bit PRNG, implementing the Xorshift algorithm (https://en.wikipedia.org/wiki/Xorshift),
 /// with a period of 2^64−1.

@@ -45,3 +45,47 @@ impl FilterFailurePolicy {
 		}
 	}
 }
+
+/// Controls how Rasant behaves upon erroring [`Sink`][crate::sink::Sink]s, at
+/// either initialization or run time.
+///
+/// All policies will handle [`SinkError`][crate::sink::SinkError]s, as defined
+/// by the public sink API, but unwinding panics can only be handled by policies
+/// disabling the [`Sink`][crate::sink::Sink] altogether, or panicking the
+/// current thread.
+///
+/// Note that disabling all [`Sink`][crate::sink::Sink]s associated with a
+/// [`Logger`][crate::logger::Logger] will cause log writes to panic.
+#[non_exhaustive]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum SinkFailurePolicy {
+	/// _(Default)_ [`Sink`][crate::sink::Sink] errors at initialization time,
+	/// and errors/panics at run time, trigger a panic.
+	Panic,
+	/// No-op failed [`Sink`][crate::sink::Sink]. Upon either initialization
+	/// errors, or run time errors/panics, the sink is disabled, and its
+	/// underlying logic no longer accessed.
+	Disable,
+	/// Ignore [`Sink`][crate::sink::Sink] runtime errors. Has no effect
+	/// on initialization errors and runtime panics, both of which
+	/// will panic.
+	Ignore,
+}
+
+impl Default for SinkFailurePolicy {
+	/// Returns the default [`SinkFailurePolicy`].
+	fn default() -> Self {
+		Self::Panic
+	}
+}
+
+impl SinkFailurePolicy {
+	/// Returns a name for the [`SinkFailurePolicy`].
+	pub fn to_str(&self) -> &'static str {
+		match *self {
+			Self::Panic => "panic",
+			Self::Disable => "disable",
+			Self::Ignore => "ignore",
+		}
+	}
+}

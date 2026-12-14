@@ -401,4 +401,4 @@ pub use log_update::{LogDepth, LogUpdate};
 pub use logger::Logger;
 /// `ntime` formatting enums, re-exported for convenience.
 pub use ntime::{Format as TimeFormat, Precision as TimePrecision, Timezone as TimeTimezone};
-pub use policy::FilterFailurePolicy;
+pub use policy::{FilterFailurePolicy, SinkFailurePolicy};
