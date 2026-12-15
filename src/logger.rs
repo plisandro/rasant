@@ -258,59 +258,52 @@ impl<'i> Logger {
 		let when = Timestamp::now();
 		let update = LogUpdate::from((&when, level, self.depth, msg, attrs as &attributes::Map));
 
-		// check update against filters, if any.
-		let mut i: usize = 0;
-		while i < self.filters.len() {
-			let mut disabled = false;
-			let mut skip = false;
-			let mut panic: Option<String> = None;
-
-			{
-				let mut wf = self.filters[i].lock().unwrap();
-				match wf.disabled() {
-					true => disabled = true,
-					false => match wf.skip(&update) {
-						Err(e) => panic = Some(format!("failed to evaluate filter \"{name}\": {e}", name = wf.name())),
-						Ok(r) => match r {
-							WrappedFilterResult::Pass => skip = false,
-							WrappedFilterResult::Skip => skip = true,
-							WrappedFilterResult::Disabled => {
-								// a failure has disabled this filter :( log it here; other Loggers will later
-								// deal with cleanup through the filters' disabled() status, so we don't get
-								// multiple trace updates.
-								disabled = true;
-								// TODO: fix logging within logging!
-								/*
-								{
-									self.trace_with(
-										"log filter disabled",
-										[
-											("name", Value::from(String::from(wf.name()))),
-											("failure_policy", Value::from(wf.failure_policy().to_str())),
-											// TODO: rework once Errors are supported as Values.
-											("error", Value::from(wf.error().map(|e| e.to_string()))),
-											("total_filters", Value::from(self.filters.len() as u64)),
-										],
-									);
-								}
-								*/
-							}
-						},
-					},
-				};
+		// check update against filters
+		let mut filter_skip = false;
+		for mwf in self.filters.iter() {
+			let mut wf = mwf.lock().unwrap();
+			if wf.disabled() {
+				continue;
 			}
 
-			if let Some(msg) = panic {
-				panic!("{}", msg);
+			match wf.skip(&update) {
+				Err(e) => {
+					// drop the WrappedFilter mutex before panicking, so it doesn't get
+					// (unnecessarily) poisoned.
+					let name = wf.name().to_owned();
+					drop(wf);
+					panic!("failed to evaluate filter \"{name}\" at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
+				}
+				Ok(r) => match r {
+					WrappedFilterResult::Pass => (),
+					WrappedFilterResult::Skip => {
+						filter_skip = true;
+						break;
+					}
+					WrappedFilterResult::Disabled => {
+						// a failure has disabled this filter :( log it here; other Loggers
+						// will later ignore it through the filters' disabled() status.
+						// TODO: fix logging within logging!
+						/*
+						{
+							self.trace_with(
+								"log filter disabled",
+								[
+									("name", Value::from(String::from(wf.name()))),
+									("failure_policy", Value::from(wf.failure_policy().to_str())),
+									// TODO: rework once Errors are supported as Values.
+									("error", Value::from(wf.error().map(|e| e.to_string()))),
+									("total_filters", Value::from(self.filters.len() as u64)),
+								],
+							);
+						}
+						*/
+					}
+				},
 			}
-			if skip {
-				return self;
-			}
-
-			match disabled {
-				true => _ = self.filters.remove(i),
-				false => i += 1,
-			};
+		}
+		if filter_skip {
+			return self;
 		}
 
 		// if we're about to panic, parse the message before attempting to
@@ -814,7 +807,7 @@ mod filters {
 	}
 
 	#[test]
-	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": MockFilter is broken")]
+	#[should_panic(expected = "MockFilter is broken")]
 	fn panic_filter_error() {
 		let mut log = Logger::new();
 		log.set_all_levels().add_sink(sink::black_hole::default());
@@ -824,7 +817,7 @@ mod filters {
 	}
 
 	#[test]
-	#[should_panic(expected = "failed to evaluate filter \"dummy test filter\": caught unwinding panic \"MockFilter panic\"")]
+	#[should_panic(expected = "caught unwinding panic \"MockFilter panic\"")]
 	fn panic_filter_panic() {
 		let mut log = Logger::new();
 		log.set_all_levels().add_sink(sink::black_hole::default());
@@ -835,25 +828,22 @@ mod filters {
 
 	#[test]
 	fn broken_filter_non_panic() {
-		for (policy, want_filters, want_out) in &[
+		for (policy, want_out) in &[
 			// FilterFailurePolicy::Panic is tested by broken_filter_panic()
 			(
 				FilterFailurePolicy::Disable,
-				0,
 				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
 				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(
 				FilterFailurePolicy::Pass,
-				1,
 				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
 				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(
 				FilterFailurePolicy::Skip,
-				1,
 				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" total=1 async=false caller_filename=\"src/logger.rs\" caller_line=153\n\
 				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=187",
 			),
@@ -869,7 +859,6 @@ mod filters {
 			log.add_filter((MockFilter::new(MockFilterResult::Error), *policy));
 			log.info("testing 123");
 
-			assert_eq!(log.filters.len(), *want_filters);
 			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected \"{want_out:?}\" for {policy:?}");
 		}
 	}
