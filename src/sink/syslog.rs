@@ -54,7 +54,7 @@ use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
 use crate::log_update::LogUpdate;
-use crate::sink::{Sink, SinkResult};
+use crate::sink::{Sink, SinkError, SinkResult};
 use crate::write::{Encoding, IoWriter, MemWriter, Writer};
 
 /// Supported syslog formats.
@@ -234,7 +234,7 @@ pub struct Syslog {
 
 impl Syslog {
 	/// Initializes a new [`Syslog`] log [sink][crate::sink], from a given [`SyslogConfig`].
-	pub fn new(conf: SyslogConfig<'_>) -> Self {
+	pub fn new(conf: SyslogConfig<'_>) -> Result<Self, SinkError> {
 		let hostname = HOSTNAME.clone();
 		let process_name = PROCESS_NAME.to_string();
 		let process_id = *PROCESS_ID;
@@ -245,52 +245,66 @@ impl Syslog {
 			#[cfg(unix)]
 			SyslogSocket::Local => {
 				let mut errs = String::new();
-				let dg = UnixDatagram::unbound().expect("failed to initialize Unix datagram socket for syslog");
+				let dg = match UnixDatagram::unbound() {
+					Ok(dg) => dg,
+					Err(e) => return Err(SinkError::from(format!("failed to initialize Unix datagram socket for syslog: {e}"))),
+				};
 				for path in DEFAULT_LOCAL_SYSLOG_SOCKETS {
 					match dg.connect(path) {
 						Ok(_) => break,
 						Err(e) => errs.push_str(format!("\"{path}\": {e}").as_str()),
 					};
 				}
-				match dg.local_addr() {
-					Err(_) => panic!("failed to open a local Syslog socket: {errs}"),
-					Ok(_) => Self {
-						name: conf.name,
-						hostname,
-						process_name,
-						process_id,
-						facility_mask,
-						writer: SyslogWriter::Datagram(dg),
-						format: conf.format,
-						buf,
-					},
+				if let Err(e) = dg.local_addr() {
+					return Err(SinkError::from(format!("failed to open a local Syslog socket: {e}, {errs}")));
 				}
+
+				Ok(Self {
+					name: conf.name,
+					hostname,
+					process_name,
+					process_id,
+					facility_mask,
+					writer: SyslogWriter::Datagram(dg),
+					format: conf.format,
+					buf,
+				})
 			}
 			#[cfg(unix)]
 			SyslogSocket::LocalPath(path) => {
-				let dg = UnixDatagram::unbound().expect("failed to initialize Unix datagram socket for syslog");
-				match dg.connect(path) {
-					Err(e) => panic!("failed to open local Syslog socket \"{path}\": {e}"),
-					Ok(_) => Self {
-						name: conf.name,
-						hostname,
-						process_name,
-						process_id,
-						facility_mask,
-						writer: SyslogWriter::Datagram(dg),
-						format: conf.format,
-						buf,
-					},
+				let dg = match UnixDatagram::unbound() {
+					Ok(dg) => dg,
+					Err(e) => return Err(SinkError::from(format!("failed to initialize Unix datagram socket for syslog: {e}"))),
+				};
+				if let Err(e) = dg.connect(path) {
+					return Err(SinkError::from(format!("failed to open local Syslog socket \"{path}\": {e}")));
 				}
+
+				Ok(Self {
+					name: conf.name,
+					hostname,
+					process_name,
+					process_id,
+					facility_mask,
+					writer: SyslogWriter::Datagram(dg),
+					format: conf.format,
+					buf,
+				})
 			}
 			SyslogSocket::Udp(addr) => {
-				let addr: SocketAddr = addr.parse().expect("invalid UDP address \"{addr}\"");
+				let addr: SocketAddr = match addr.parse() {
+					Ok(a) => a,
+					Err(e) => return Err(SinkError::from(format!("invalid UDP address \"{addr}\": {e}"))),
+				};
 				let sock = match UdpSocket::bind("127.0.0.1:0") {
 					Ok(s) => s,
-					Err(e) => panic!("failed to open Syslog UDP socket to \"{addr}\": {e}"),
+					Err(e) => return Err(SinkError::from(format!("failed to open Syslog UDP socket to \"{addr}\": {e}"))),
 				};
-				sock.set_write_timeout(Some(NETWORK_TIMEOUT)).expect("failed to set Syslog UDP socket timeout");
-				Self {
+				if let Err(e) = sock.set_write_timeout(Some(NETWORK_TIMEOUT)) {
+					return Err(SinkError::from(format!("failed to set Syslog UDP socket timeout: {e}")));
+				}
+
+				Ok(Self {
 					name: conf.name,
 					hostname,
 					process_name,
@@ -299,17 +313,25 @@ impl Syslog {
 					writer: SyslogWriter::Udp(sock, addr),
 					format: conf.format,
 					buf,
-				}
+				})
 			}
 			SyslogSocket::Tcp(addr) => {
-				let addr: SocketAddr = addr.parse().expect("invalid TCP address \"{addr}\"");
+				let addr: SocketAddr = match addr.parse() {
+					Ok(a) => a,
+					Err(e) => return Err(SinkError::from(format!("invalid TCP address \"{addr}\": {e}"))),
+				};
 				let stream = match TcpStream::connect(addr) {
 					Ok(s) => s,
-					Err(e) => panic!("failed to open framed Syslog TCP socket to \"{addr}\": {e}"),
+					Err(e) => return Err(SinkError::from(format!("failed to open framed Syslog TCP socket to \"{addr}\": {e}"))),
 				};
-				stream.shutdown(Shutdown::Read).expect("failed to set framed Syslog TCP socket as write-only");
-				stream.set_write_timeout(Some(NETWORK_TIMEOUT)).expect("failed to set framed Syslog TCP socket timeout");
-				Self {
+				if let Err(e) = stream.shutdown(Shutdown::Read) {
+					return Err(SinkError::from(format!("failed to set framed Syslog TCP socket as write-only: {e}")));
+				}
+				if let Err(e) = stream.set_write_timeout(Some(NETWORK_TIMEOUT)) {
+					return Err(SinkError::from(format!("failed to set framed Syslog TCP socket timeout: {e}")));
+				}
+
+				Ok(Self {
 					name: conf.name,
 					hostname,
 					process_name,
@@ -318,17 +340,25 @@ impl Syslog {
 					writer: SyslogWriter::TcpFramed(IoWriter::new(stream)),
 					format: conf.format,
 					buf,
-				}
+				})
 			}
 			SyslogSocket::TcpTransparent(addr) => {
-				let addr: SocketAddr = addr.parse().expect("invalid TCP address \"{addr}\"");
+				let addr: SocketAddr = match addr.parse() {
+					Ok(a) => a,
+					Err(e) => return Err(SinkError::from(format!("invalid TCP address \"{addr}\": {e}"))),
+				};
 				let stream = match TcpStream::connect(addr) {
 					Ok(s) => s,
-					Err(e) => panic!("failed to open Syslog TCP socket to \"{addr}\": {e}"),
+					Err(e) => return Err(SinkError::from(format!("failed to open Syslog TCP socket to \"{addr}\": {e}"))),
 				};
-				stream.shutdown(Shutdown::Read).expect("failed to set Syslog TCP socket as write-only");
-				stream.set_write_timeout(Some(NETWORK_TIMEOUT)).expect("failed to set Syslog TCP socket timeout");
-				Self {
+				if let Err(e) = stream.shutdown(Shutdown::Read) {
+					return Err(SinkError::from(format!("failed to set Syslog TCP socket as write-only: {e}")));
+				}
+				if let Err(e) = stream.set_write_timeout(Some(NETWORK_TIMEOUT)) {
+					return Err(SinkError::from(format!("failed to set Syslog TCP socket timeout: {e}")));
+				}
+
+				Ok(Self {
 					name: conf.name,
 					hostname,
 					process_name,
@@ -337,9 +367,9 @@ impl Syslog {
 					writer: SyslogWriter::TcpTransparent(IoWriter::new(stream)),
 					format: conf.format,
 					buf,
-				}
+				})
 			}
-			SyslogSocket::BlackHole() => Self {
+			SyslogSocket::BlackHole() => Ok(Self {
 				name: conf.name,
 				hostname,
 				process_name,
@@ -348,7 +378,7 @@ impl Syslog {
 				writer: SyslogWriter::BlackHole(),
 				format: conf.format,
 				buf,
-			},
+			}),
 		}
 	}
 
@@ -570,19 +600,19 @@ impl Drop for Syslog {
 
 #[cfg(unix)]
 /// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers.
-pub fn local() -> Syslog {
+pub fn local() -> Result<Syslog, SinkError> {
 	Syslog::new(SyslogConfig::default_local())
 }
 
 #[cfg(unix)]
 /// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers over UDP.
-pub fn local_udp() -> Syslog {
+pub fn local_udp() -> Result<Syslog, SinkError> {
 	Syslog::new(SyslogConfig::default_udp())
 }
 
 #[cfg(unix)]
 /// Returns an initialized [`Syslog`] log [sink][crate::sink], with defaults for local syslog servers over TCP.
-pub fn local_tcp() -> Syslog {
+pub fn local_tcp() -> Result<Syslog, SinkError> {
 	Syslog::new(SyslogConfig::default_tcp())
 }
 
@@ -635,7 +665,8 @@ mod tests {
 				server: SyslogSocket::BlackHole(),
 				format,
 				..SyslogConfig::default()
-			});
+			})
+			.unwrap();
 			sink.process_name = "test_process".into();
 			sink.process_id = 1234;
 			sink.hostname = "localhost".into();

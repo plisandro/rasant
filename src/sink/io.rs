@@ -8,7 +8,7 @@ use std::io;
 use crate::format;
 use crate::log_update::LogUpdate;
 use crate::sink;
-use crate::sink::{Sink, SinkResult};
+use crate::sink::{Sink, SinkError, SinkResult};
 use crate::write::IoWriter;
 
 /// Configuration struct for an [`IO`] [`sink`].
@@ -57,13 +57,13 @@ pub struct IO {
 
 impl IO {
 	/// Initializes a new [`IO`] [`sink`], from a given [`IOConfig`].
-	pub fn new<T: io::Write + Send + 'static>(conf: IOConfig<T>) -> Self {
+	pub fn new<T: io::Write + Send + 'static>(conf: IOConfig<T>) -> Result<Self, SinkError> {
 		let cout = match conf.out {
 			Some(o) => o,
-			None => panic!("missing io::Write output for I/O sink"),
+			None => return Err(SinkError::from("missing io::Write output for I/O sink")),
 		};
 
-		Self {
+		Ok(Self {
 			name: conf.name,
 			formatter: format::Formatter::new(conf.formatter_cfg),
 			buffered: conf.buffered,
@@ -72,7 +72,7 @@ impl IO {
 			delimiter_after_write: conf.delimiter_after_write,
 			flush_on_write: conf.flush_on_write,
 			out: IoWriter::new(cout),
-		}
+		})
 	}
 }
 

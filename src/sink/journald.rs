@@ -20,7 +20,7 @@ use std::os::unix::net::UnixDatagram;
 use crate::attributes::{Scalar, StringIndexContainer, Value};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::log_update::LogUpdate;
-use crate::sink::{Sink, SinkResult};
+use crate::sink::{Sink, SinkError, SinkResult};
 use crate::write::{Encoding, MemWriter, Writer};
 
 /// Defines how journald messages are formatted.
@@ -77,15 +77,24 @@ impl Journald {
 	}
 
 	/// Initializes a new [`Journald`] [sink][crate::sink], from a given [`JournaldConfig`].
-	pub fn new(conf: JournaldConfig<'_>) -> Self {
-		let dg = UnixDatagram::unbound().expect("failed to initialize Unix datagram socket for syslog");
-		dg.connect(conf.path).expect("failed to open journald socket for \"{path}\"");
-		dg.set_write_timeout(Some(NETWORK_TIMEOUT)).expect("failed to set journald socket timeout");
+	pub fn new(conf: JournaldConfig<'_>) -> Result<Self, SinkError> {
+		let dg = match UnixDatagram::unbound() {
+			Ok(dg) => dg,
+			Err(e) => return Err(SinkError::from(format!("failed to initialize Unix datagram socket for journald: {e}"))),
+		};
+		match dg.connect(conf.path) {
+			Ok(_) => (),
+			Err(e) => return Err(SinkError::from(format!("failed to open journald socket for \"{path}\": {e}", path = conf.path))),
+		};
+		match dg.set_write_timeout(Some(NETWORK_TIMEOUT)) {
+			Ok(_) => (),
+			Err(e) => return Err(SinkError::from(format!("failed to set journald socket timeout: {e}"))),
+		};
 
 		let mut sink = Self::black_hole(conf);
 		sink.datagram = Some(dg);
 
-		sink
+		Ok(sink)
 	}
 
 	// serializes a [`Scalar`] as text into the write buffer.
@@ -287,7 +296,7 @@ impl Sink for Journald {
 }
 
 /// Returns an initialized journald log [sink][crate::sink] with defaults.
-pub fn default() -> Journald {
+pub fn default() -> Result<Journald, SinkError> {
 	Journald::new(JournaldConfig::default())
 }
 

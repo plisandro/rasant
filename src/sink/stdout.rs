@@ -2,6 +2,7 @@
 use std::io;
 
 use crate::format;
+use crate::sink::SinkError;
 use crate::sink::io::{IO, IOConfig};
 
 /// Configuration struct for an `stdout` [sink][`crate::sink`].
@@ -31,7 +32,7 @@ impl Default for StdoutConfig {
 }
 
 /// Initializes a `stdout` [sink][`crate::sink`] from a [`StdoutConfig`].
-pub fn new(conf: StdoutConfig) -> IO {
+pub fn new(conf: StdoutConfig) -> Result<IO, SinkError> {
 	IO::new(IOConfig {
 		name: conf.name,
 		formatter_cfg: conf.formatter_cfg,
@@ -44,6 +45,6 @@ pub fn new(conf: StdoutConfig) -> IO {
 }
 
 /// Returns an initialized `IO` [sink][`crate::sink`] for `stdout`, with default values.
-pub fn default() -> IO {
+pub fn default() -> Result<IO, SinkError> {
 	new(StdoutConfig::default())
 }

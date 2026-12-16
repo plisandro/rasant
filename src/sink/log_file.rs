@@ -9,6 +9,7 @@ use std::path;
 
 use crate::constant::PROCESS_ID;
 use crate::format;
+use crate::sink::SinkError;
 use crate::sink::file;
 use crate::sink::io::IO;
 
@@ -45,7 +46,7 @@ impl Default for LogFileConfig {
 }
 
 /// Initializes a [`IO`] log file [sink][`crate::sink`] from a [`LogFileConfig`].
-pub fn new(conf: LogFileConfig) -> IO {
+pub fn new(conf: LogFileConfig) -> Result<IO, SinkError> {
 	let current_exe = env::current_exe();
 	let process_name = match &current_exe {
 		Ok(ce) => ce.file_name().and_then(|n| n.to_str()).unwrap_or("process_invalid_name"),
@@ -77,12 +78,12 @@ pub fn new(conf: LogFileConfig) -> IO {
 }
 
 /// Returns an initialized log file [sink][`crate::sink`] for text, with default values.
-pub fn default() -> IO {
+pub fn default() -> Result<IO, SinkError> {
 	new(LogFileConfig::default())
 }
 
 /// Returns an initialized log file [sink][`crate::sink`] for JSON, with default values.
-pub fn default_json() -> IO {
+pub fn default_json() -> Result<IO, SinkError> {
 	new(LogFileConfig {
 		formatter_cfg: format::FormatterConfig {
 			format: format::OutputFormat::Json,

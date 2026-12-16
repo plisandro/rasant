@@ -7,6 +7,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use crate::format;
+use crate::sink::SinkError;
 use crate::sink::io::{IO, IOConfig};
 
 /// Configuration struct for a file [`IO`] log sink.
@@ -39,19 +40,29 @@ impl Default for FileConfig {
 }
 
 /// Initializes a file log [sink][`crate::sink`] from a [`FileConfig`].
-pub fn new(conf: FileConfig) -> IO {
+pub fn new(conf: FileConfig) -> Result<IO, SinkError> {
 	let Some(path) = conf.path else {
-		panic!("missing path for logfile sink");
+		return Err(SinkError::from("missing path for logfile sink"));
 	};
 
 	let exists = match fs::exists(&path) {
 		Ok(b) => b,
-		Err(e) => panic!("failed to check if log file for \"{name}\" at {path} exists: {e}", name = conf.name, path = path.display()),
+		Err(e) => {
+			return Err(SinkError::from(format!(
+				"failed to check if log file for \"{name}\" at {path} exists: {e}",
+				name = conf.name,
+				path = path.display()
+			)));
+		}
 	};
 	let fh = match fs::File::options().create(true).write(true).append(conf.append).truncate(!conf.append).open(&path) {
 		Ok(fh) => fh,
 		Err(e) => {
-			panic!("failed to open log file for \"{name}\" at {path}: {e:?}", name = conf.name, path = path.display());
+			return Err(SinkError::from(format!(
+				"failed to open log file for \"{name}\" at {path}: {e:?}",
+				name = conf.name,
+				path = path.display()
+			)));
 		}
 	};
 
