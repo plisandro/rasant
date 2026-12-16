@@ -294,9 +294,11 @@ impl AsyncHandler {
 				while let Some(op) = ops.next() {
 					if let Some(mws) = op.get_flush() {
 						let mut ws = mws.lock().unwrap();
+						// re-check disabled status; this might have changed sine the op was queued
 						if ws.disabled() {
 							continue;
 						}
+
 						match ws.flush() {
 							Err(e) => {
 								let name = ws.name().to_owned();

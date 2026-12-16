@@ -335,17 +335,19 @@ impl<'i> Logger {
 		let panic_msg: Option<String> = if level == Level::Panic { Some(format::as_panic_string(&update)) } else { None };
 
 		// send log update to all sinks
-		// TODO: panic on zero enabled sinks
+		let mut did_log = false;
 		for mws in self.sinks.iter() {
-			if self.is_async {
-				queue::log(mws, &update);
-				continue;
-			}
-
 			let mut ws = mws.lock().unwrap();
 			if ws.disabled() {
 				continue;
 			}
+
+			if self.is_async {
+				did_log = true;
+				queue::log(mws, &update);
+				continue;
+			}
+
 			match ws.log(&update) {
 				Err(e) => {
 					let name = ws.name().to_owned();
@@ -355,12 +357,20 @@ impl<'i> Logger {
 					panic!("failed to log update {update:?} on sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
 				}
 				Ok(r) => match r {
-					WrappedSinkResult::Ok => (),
+					WrappedSinkResult::Ok => did_log = true,
 					WrappedSinkResult::Disabled => {
 						// TODO: log sink failure
 					}
 				},
 			}
+		}
+		if !did_log {
+			panic!(
+				"tried to log with {total}/{total} disabled sink(s) at \"{file}\", line {line}",
+				total = self.sinks.len(),
+				file = loc.file(),
+				line = loc.line()
+			);
 		}
 
 		if let Some(msg) = panic_msg {
@@ -569,17 +579,27 @@ mod basic {
 	use super::*;
 
 	use crate::constant::MAX_LOGGER_DEPTH;
+	use crate::policy::SinkFailurePolicy;
 	use crate::sink;
+	use crate::test_helpers::sink::{MockSink, MockSinkResult};
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "tried to log without sinks configured")]
 	fn panic_no_sinks() {
 		let mut log = Logger::new();
 		log.set_level(Level::Info).info("this should explode");
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "tried to log with 1/1 disabled sink(s)")]
+	fn panic_no_enabled_sinks() {
+		let mut log = Logger::new();
+		log.add_sink((MockSink::new(MockSinkResult::Panic), SinkFailurePolicy::Disable));
+		log.set_level(Level::Info).info("this should explode");
+	}
+
+	#[test]
+	#[should_panic(expected = "and this should explode")]
 	fn panic_log_panics() {
 		let mut log = Logger::new();
 		log.add_sink(sink::stdout::default()).set_level(Level::Info);
@@ -596,7 +616,7 @@ mod basic {
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "cannot clone logger with maximum log depth")]
 	fn max_depth_exceeded() {
 		let mut log = Logger::new();
 		for _ in 0..MAX_LOGGER_DEPTH + 1 {
