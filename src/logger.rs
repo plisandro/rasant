@@ -144,6 +144,17 @@ impl<'i> Logger {
 
 	/// Adds a new logging [`sink`][crate::sink] to the [`Logger`] instance.
 	///
+	/// [`sink`][crate::sink]s can be initialized from either fallible or
+	/// infallible sources, with an optional [failure policy][crate::policy::SinkFailurePolicy]
+	/// to configure behavior upon errors. Failed sinks will otherwise panic by default.
+	///
+	/// ```text
+	/// x.add_sink(Sink)
+	/// x.add_sink((Sink, SinkFailurePolicy))
+	/// x.add_sink(Result<Sink, SinkError>)
+	/// x.add_sink((Result<Sink, SinkError>, SinkFailurePolicy))
+	/// ```
+	///
 	/// At least one [`sink`][crate::sink] is required for logging operations to succeed.
 	pub fn add_sink<T: Sink + Send + 'static>(&mut self, source: impl SinkSource<T>) -> &mut Self {
 		let wsink = match WrappedSink::new(source) {
@@ -183,6 +194,17 @@ impl<'i> Logger {
 	}
 
 	/// Adds a new logging [`Filter`] to the [`Logger`] instance.
+	///
+	/// [`Filter`]s can be initialized from either fallible or infallible sources,
+	/// with an optional [failure policy][crate::policy::FilterFailurePolicy] to
+	/// configure behavior upon errors. Failed filters will otherwise panic by default.
+	///
+	/// ```text
+	/// x.add_filter(Filter)
+	/// x.add_filter((Filter, FilterFailurePolicy))
+	/// x.add_filter(Result<Filter, FilterError>)
+	/// x.add_filter((Result<Filter, FilterError>, FilterFailurePolicy))
+	/// ```
 	///
 	/// Note that [`Filter`]s are evaluated at logging time, and will introduce
 	/// latency regardless of whether the [`Logger`] is async or not.
@@ -318,11 +340,14 @@ impl<'i> Logger {
 			for mws in self.sinks.iter() {
 				let mut ws = mws.lock().unwrap();
 				if ws.disabled() {
+					// account for any sinks disabled during a flush
+					*sinks_disabled |= !ws.reported();
 					continue;
 				}
 
 				if self.is_async {
 					did_log = true;
+					drop(ws);
 					queue::log(mws, update);
 					continue;
 				}
@@ -366,6 +391,22 @@ impl<'i> Logger {
 
 		// log state for disabled sinks and filters, if any
 		while filters_disabled || sinks_disabled {
+			// performs a one-shot trace log write
+			let mut do_trace_log = |msg: &str, attrs: &[(&'i str, Value)], sinks_disabled: &mut bool, filters_disabled: &mut bool| {
+				if !self.level.covers(&Level::Trace) {
+					return;
+				}
+
+				self.common_attributes.clear();
+				for (k, v) in attrs.iter() {
+					self.common_attributes.insert_ref(k, v);
+				}
+
+				let when = Timestamp::now();
+				let update = LogUpdate::from((&when, Level::Trace, self.depth, msg, &self.common_attributes));
+				do_log(&update, sinks_disabled, filters_disabled);
+			};
+
 			if filters_disabled {
 				filters_disabled = false;
 				for mwf in self.filters.iter() {
@@ -374,46 +415,54 @@ impl<'i> Logger {
 						continue;
 					}
 
-					self.common_attributes.clear();
 					// TODO: rework once Errors are supported as Values.
-					self.common_attributes.insert("error", wf.error().map(|e| e.to_string()).into());
-					self.common_attributes.insert("name", String::from(wf.name()).into());
-					self.common_attributes.insert("failure_policy", wf.failure_policy().to_str().into());
-					self.common_attributes.insert("total_filters", (self.filters.len() as u64).into());
-
-					let when = Timestamp::now();
-					let update = LogUpdate::from((&when, Level::Trace, self.depth, "log filter disabled", &self.common_attributes));
+					let val_error = Value::from(wf.error().map(|e| e.to_string()));
+					let val_name = Value::from(String::from(wf.name()));
+					let val_failure_policy = Value::from(wf.failure_policy().to_str());
 
 					wf.set_reported();
 					drop(wf);
-					do_log(&update, &mut sinks_disabled, &mut filters_disabled);
+					do_trace_log(
+						"log filter disabled",
+						&[
+							("error", val_error),
+							("name", val_name),
+							("failure_policy", val_failure_policy),
+							("total_filters", (self.filters.len() as u64).into()),
+						],
+						&mut sinks_disabled,
+						&mut filters_disabled,
+					);
 				}
 			}
 
 			if sinks_disabled {
 				sinks_disabled = false;
-				// TODO: enable me
-				/*
 				for msf in self.sinks.iter() {
 					let mut ws = msf.lock().unwrap();
 					if !ws.disabled() || ws.reported() {
 						continue;
 					}
 
-					self.common_attributes.clear();
-					self.common_attributes.insert("error", ws.error().map(|e| e.to_string()).into());
-					self.common_attributes.insert("name", String::from(ws.name()).into());
-					self.common_attributes.insert("failure_policy", ws.failure_policy().to_str().into());
-					self.common_attributes.insert("total_sinks", (self.sinks.len() as u64).into());
-
-					let when = Timestamp::now();
-					let update = LogUpdate::from((&when, Level::Trace, self.depth, "log sinks disabled", &self.common_attributes));
+					// TODO: rework once Errors are supported as Values.
+					let val_error = Value::from(ws.error().map(|e| e.to_string()));
+					let val_name = Value::from(String::from(ws.name()));
+					let val_failure_policy = Value::from(ws.failure_policy().to_str());
 
 					ws.set_reported();
 					drop(ws);
-					do_log(&update, &mut sinks_disabled, &mut filters_disabled);
+					do_trace_log(
+						"log sink disabled",
+						&[
+							("error", val_error),
+							("name", val_name),
+							("failure_policy", val_failure_policy),
+							("total_sinks", (self.sinks.len() as u64).into()),
+						],
+						&mut sinks_disabled,
+						&mut filters_disabled,
+					);
 				}
-				*/
 			}
 		}
 
@@ -556,20 +605,15 @@ impl<'i> Logger {
 			if ws.disabled() {
 				continue;
 			}
-			match ws.flush() {
-				Err(e) => {
-					let name = ws.name().to_owned();
-					drop(ws);
 
-					let loc = panic::Location::caller();
-					panic!("failed to flush sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
-				}
-				Ok(r) => match r {
-					WrappedSinkResult::Ok => (),
-					WrappedSinkResult::Disabled => {
-						// TODO: log sink failure
-					}
-				},
+			// ignore sink results upon success. any disabled sinks are (intentionally) reported
+			// later at log write time, best-effort, instead of in the middle of a logger flush.
+			if let Err(e) = ws.flush() {
+				let name = ws.name().to_owned();
+				drop(ws);
+
+				let loc = panic::Location::caller();
+				panic!("failed to flush sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
 			}
 		}
 
@@ -889,6 +933,88 @@ mod formatting {
 }
 
 #[cfg(test)]
+mod sinks {
+	use super::*;
+
+	use crate::policy::SinkFailurePolicy;
+	use crate::sink;
+	use crate::sink::SinkError;
+	use crate::test_helpers::sink::{MockSink, MockSinkResult};
+
+	#[test]
+	fn add_ok() {
+		let mut log = Logger::new();
+		log.add_sink(MockSink::new(MockSinkResult::Ok));
+		assert_eq!(log.sinks.len(), 1);
+	}
+
+	#[test]
+	#[should_panic(expected = "failed to add logging sink: oh no!")]
+	fn add_broken() {
+		let mut log = Logger::new();
+		log.add_sink(Err::<MockSink, SinkError>(SinkError::from("oh no!")));
+	}
+
+	#[test]
+	fn add_broken_disabled() {
+		let mut log = Logger::new();
+		log.add_sink((Err::<MockSink, SinkError>(SinkError::from("oh no a broken Sink")), SinkFailurePolicy::Disable));
+		assert_eq!(log.sinks.len(), 0);
+	}
+
+	#[test]
+	#[should_panic(expected = "MockSink is broken")]
+	fn panic_sink_error() {
+		let mut log = Logger::new();
+		log.add_sink((MockSink::new(MockSinkResult::Error), SinkFailurePolicy::Panic));
+	}
+
+	#[test]
+	#[should_panic(expected = "caught unwinding panic \"MockSink panic\"")]
+	fn panic_sink_panic() {
+		let mut log = Logger::new();
+		log.add_sink((MockSink::new(MockSinkResult::Panic), SinkFailurePolicy::Panic));
+	}
+
+	#[test]
+	fn broken_sink_non_panic() {
+		for (policy, level, want_out) in &[
+			// SinkFailurePolicy::Panic is tested by panic_sink_error()
+			(SinkFailurePolicy::Disable, Level::Info, "2026-03-04 15:10:15.000 [INF] testing 123"),
+			(
+				SinkFailurePolicy::Disable,
+				Level::Trace,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:17.468 [TRA] log sink disabled error=\"MockSink is broken\" name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2\n\
+				2026-03-04 15:10:18.702 [INF] testing 123",
+			),
+			(SinkFailurePolicy::Ignore, Level::Info, "2026-03-04 15:10:15.000 [INF] testing 123"),
+			(
+				SinkFailurePolicy::Ignore,
+				Level::Trace,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"ignore\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:17.468 [INF] testing 123",
+			),
+		] {
+			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
+				mock_time: true,
+				..sink::memory::MemoryConfig::default()
+			});
+			let mem_sink_output = mem_sink.output();
+
+			let mut log = Logger::new();
+			log.set_level(*level).add_sink(mem_sink);
+			log.add_sink((MockSink::new(MockSinkResult::Error), *policy));
+			log.info("testing 123");
+
+			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected {want_out:?} for {policy:?}/{level:?}");
+		}
+	}
+}
+
+#[cfg(test)]
 mod filters {
 	use super::*;
 
@@ -940,25 +1066,31 @@ mod filters {
 
 	#[test]
 	fn broken_filter_non_panic() {
-		for (policy, want_out) in &[
-			// FilterFailurePolicy::Panic is tested by broken_filter_panic()
+		for (policy, level, want_out) in &[
+			// FilterFailurePolicy::Panic is tested by panic_filter_error()
+			(FilterFailurePolicy::Disable, Level::Info, "2026-03-04 15:10:15.000 [INF] testing 123"),
 			(
 				FilterFailurePolicy::Disable,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=212\n\
+				Level::Trace,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234\n\
 				2026-03-04 15:10:17.468 [INF] testing 123\n\
 				2026-03-04 15:10:18.702 [TRA] log filter disabled error=\"MockFilter is broken\" name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1",
 			),
+			(FilterFailurePolicy::Pass, Level::Info, "2026-03-04 15:10:15.000 [INF] testing 123"),
 			(
 				FilterFailurePolicy::Pass,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=212\n\
+				Level::Trace,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
+			(FilterFailurePolicy::Skip, Level::Info, ""),
 			(
 				FilterFailurePolicy::Skip,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=173\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=212",
+				Level::Trace,
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234",
 			),
 		] {
 			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
@@ -968,11 +1100,11 @@ mod filters {
 			let mem_sink_output = mem_sink.output();
 
 			let mut log = Logger::new();
-			log.set_all_levels().add_sink(mem_sink);
+			log.set_level(*level).add_sink(mem_sink);
 			log.add_filter((MockFilter::new(MockFilterResult::Error), *policy));
 			log.info("testing 123");
 
-			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected {want_out:?} for {policy:?}");
+			assert_eq!(&mem_sink_output.as_string(), *want_out, "expected {want_out:?} for {policy:?}/{level:?}");
 		}
 	}
 }
