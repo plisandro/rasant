@@ -64,6 +64,7 @@ pub struct WrappedFilter {
 	name: String,
 	filter: Result<Box<dyn Filter + Send>, FilterError>,
 	policy: FilterFailurePolicy,
+	reported: bool,
 }
 
 impl WrappedFilter {
@@ -76,16 +77,30 @@ impl WrappedFilter {
 				name: f.name().into(),
 				filter: Ok(Box::new(f)),
 				policy,
+				reported: false,
 			}),
 			Err(e) => match policy {
 				FilterFailurePolicy::Disable => Ok(Self {
 					name: "[disabled Filter]".into(),
 					filter: Err(e),
 					policy,
+					reported: false,
 				}),
 				_ => Err(e),
 			},
 		}
+	}
+
+	/// Updates the error state for a [`WrappedFilter`] as reported.
+	#[inline(always)]
+	pub fn set_reported(&mut self) {
+		self.reported = true;
+	}
+
+	/// Checks whether the error state for a [`WrappedFilter`] was reported.
+	#[inline(always)]
+	pub fn reported(&self) -> bool {
+		self.filter.is_err() && self.reported
 	}
 
 	/// Returns whether the [`WrappedFilter`] is disabled.

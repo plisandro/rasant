@@ -63,6 +63,7 @@ pub struct WrappedSink {
 	name: String,
 	sink: Result<Box<dyn Sink + Send>, SinkError>,
 	policy: SinkFailurePolicy,
+	//reported: bool,
 }
 
 impl WrappedSink {
@@ -75,19 +76,35 @@ impl WrappedSink {
 				name: f.name().into(),
 				sink: Ok(Box::new(f)),
 				policy,
+				//reported: false,
 			}),
 			Err(e) => match policy {
 				SinkFailurePolicy::Disable => Ok(Self {
 					name: "[disabled Sink]".into(),
 					sink: Err(e),
 					policy,
+					//reported: false,
 				}),
 				_ => Err(e),
 			},
 		}
 	}
 
-	/// Returns whether the [`WrappedSink`] is disabled.:
+	/*
+	/// Updates the error state for a [`WrappedSink`] as reported.
+	#[inline(always)]
+	pub fn set_reported(&mut self) {
+		//self.reported = true;
+	}
+
+	/// Checks whether the error state for a [`WrappedSink`] was reported.
+	#[inline(always)]
+	pub fn reported(&self) -> bool {
+		self.sink.is_err() && self.reported()
+	}
+	*/
+
+	/// Checks whether the [`WrappedSink`] is disabled.
 	#[inline(always)]
 	pub fn disabled(&self) -> bool {
 		self.sink.is_err()

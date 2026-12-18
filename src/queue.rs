@@ -10,7 +10,6 @@ use crate::constant::{DEFAULT_CAPACITY, THREAD_FINALIZE_TIMEOUT};
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
 use crate::types::{CachePadded, WrappedSinkRef};
-use crate::wrapper::sink::WrappedSinkResult;
 
 static GLOBAL_ASYNC_HANDLER: LazyLock<AsyncHandler> = LazyLock::new(AsyncHandler::new);
 
@@ -299,36 +298,22 @@ impl AsyncHandler {
 							continue;
 						}
 
-						match ws.flush() {
-							Err(e) => {
-								let name = ws.name().to_owned();
-								drop(ws);
-								panic!("async flush for sink {name} failed: {e}");
-							}
-							Ok(r) => match r {
-								WrappedSinkResult::Ok => (),
-								WrappedSinkResult::Disabled => {
-									// TODO: log sink failure
-								}
-							},
+						// ignore sink results upon success; disabled sinks are fully handled within Loggers.
+						if let Err(e) = ws.flush() {
+							let name = ws.name().to_owned();
+							drop(ws);
+							panic!("async flush for sink {name} failed: {e}");
 						}
 					} else if let Some((mws, update)) = op.get_log_update() {
 						let mut ws = mws.lock().unwrap();
 						if ws.disabled() {
 							continue;
 						}
-						match ws.log(&update) {
-							Err(e) => {
-								let name = ws.name().to_owned();
-								drop(ws);
-								panic!("async log update {update:?} on sink {name} failed: {e}");
-							}
-							Ok(r) => match r {
-								WrappedSinkResult::Ok => (),
-								WrappedSinkResult::Disabled => {
-									// TODO: log sink failure
-								}
-							},
+
+						if let Err(e) = ws.log(&update) {
+							let name = ws.name().to_owned();
+							drop(ws);
+							panic!("async log update {update:?} on sink {name} failed: {e}");
 						}
 					} else {
 						panic!("invalid async operation");
