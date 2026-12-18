@@ -2,7 +2,10 @@
 
 use std::any::Any;
 use std::panic;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::attributes::value::Value;
 use crate::policy::SinkFailurePolicy;
 use crate::sink::{Sink, SinkError, SinkResult};
 
@@ -61,9 +64,10 @@ impl<T: Sink> SinkSource<T> for (Result<T, SinkError>, SinkFailurePolicy) {
 /// A [`Sink`] wrapper.
 pub struct WrappedSink {
 	name: String,
-	sink: Result<Box<dyn Sink + Send>, SinkError>,
+	sink: Mutex<Result<Box<dyn Sink + Send>, SinkError>>,
 	policy: SinkFailurePolicy,
-	reported: bool,
+	disabled: AtomicBool,
+	reported: AtomicBool,
 }
 
 impl WrappedSink {
@@ -74,16 +78,18 @@ impl WrappedSink {
 		match src.into_sink_result() {
 			Ok(f) => Ok(Self {
 				name: f.name().into(),
-				sink: Ok(Box::new(f)),
+				sink: Mutex::new(Ok(Box::new(f))),
 				policy,
-				reported: false,
+				disabled: AtomicBool::new(false),
+				reported: AtomicBool::new(false),
 			}),
 			Err(e) => match policy {
 				SinkFailurePolicy::Disable => Ok(Self {
 					name: "[disabled Sink]".into(),
-					sink: Err(e),
+					sink: Mutex::new(Err(e)),
 					policy,
-					reported: false,
+					disabled: AtomicBool::new(true),
+					reported: AtomicBool::new(false),
 				}),
 				_ => Err(e),
 			},
@@ -91,30 +97,32 @@ impl WrappedSink {
 	}
 
 	/// Updates the error state for a [`WrappedSink`] as reported.
+	/// Returns the previous state for the reported flag.
 	#[inline(always)]
-	pub fn set_reported(&mut self) {
-		self.reported = true;
+	pub fn set_reported(&self) -> bool {
+		self.reported.swap(true, Ordering::AcqRel)
 	}
 
 	/// Checks whether the error state for a [`WrappedSink`] was reported.
 	#[inline(always)]
 	pub fn reported(&self) -> bool {
-		self.sink.is_err() && self.reported
+		self.disabled.load(Ordering::Relaxed) && self.reported.load(Ordering::Relaxed)
 	}
 
-	/// Checks whether the [`WrappedSink`] is disabled.
+	/// Returns whether the [`WrappedSink`] is disabled.
 	#[inline(always)]
 	pub fn disabled(&self) -> bool {
-		self.sink.is_err()
+		self.disabled.load(Ordering::Relaxed)
 	}
 
-	/// Returns the error state for a [`WrappedSink`].
+	/// Returns the error state for a [`WrappedSink`] as a [`Value`].
 	#[inline(always)]
-	pub fn error(&self) -> Option<&SinkError> {
-		match self.sink {
+	pub fn error_value<'f>(&'f self) -> Value<'f> {
+		match *self.sink.lock().unwrap() {
 			Ok(_) => None,
-			Err(ref e) => Some(e),
+			Err(ref e) => Some(e.to_string()),
 		}
+		.into()
 	}
 
 	/// Returns the [`SinkFailurePolicy`] associated with a [`WrappedSink`]
@@ -129,15 +137,12 @@ impl WrappedSink {
 		self.name.as_str()
 	}
 
-	/// Flags the [`WrappedSink`] as disabled because of a given [`SinkError`].
-	#[inline(always)]
-	fn disable(&mut self, err: SinkError) {
-		self.sink = Err(err);
-	}
-
 	/// Applies failure policies for a in-[`Sink`] panic.
 	#[inline(always)]
-	fn apply_policy_panic(&mut self, panic_payload: &Box<dyn Any + Send>) -> Result<WrappedSinkResult, SinkError> {
+	fn apply_policy_panic<C>(&self, panic_payload: &Box<dyn Any + Send>, mut disable_callback: C) -> Result<WrappedSinkResult, SinkError>
+	where
+		C: FnMut(SinkError),
+	{
 		let panic_str = if let Some(s) = panic_payload.downcast_ref::<&str>() {
 			s
 		} else if let Some(s) = panic_payload.downcast_ref::<String>() {
@@ -146,7 +151,7 @@ impl WrappedSink {
 			"[unknown]"
 		};
 
-		self.disable(SinkError::from(format!("Sink poisoned by panic: {panic_str}")));
+		disable_callback(SinkError::from(format!("Sink poisoned by panic: {panic_str}")));
 
 		match self.policy {
 			SinkFailurePolicy::Disable => Ok(WrappedSinkResult::Disabled),
@@ -156,7 +161,10 @@ impl WrappedSink {
 
 	/// Applies failure policies for a [`SinkResult`].
 	#[inline(always)]
-	fn apply_policy_error(&mut self, res: SinkResult) -> Result<WrappedSinkResult, SinkError> {
+	fn apply_policy_error<C>(&self, res: SinkResult, mut disable_callback: C) -> Result<WrappedSinkResult, SinkError>
+	where
+		C: FnMut(SinkError),
+	{
 		match res {
 			Ok(_) => Ok(WrappedSinkResult::Ok),
 			Err(e) => match self.policy {
@@ -164,7 +172,7 @@ impl WrappedSink {
 				SinkFailurePolicy::Panic => Err(e),
 				// disable the Sink altogether
 				SinkFailurePolicy::Disable => {
-					self.disable(e);
+					disable_callback(e);
 					Ok(WrappedSinkResult::Disabled)
 				}
 				// ignore the error
@@ -175,13 +183,19 @@ impl WrappedSink {
 
 	/// Write a [`LogUpdate`][log_update::LogUpdate] into the underlying [`Sink`].
 	#[inline(always)]
-	pub fn log(&mut self, update: &crate::LogUpdate) -> Result<WrappedSinkResult, SinkError> {
-		match self.sink {
+	pub fn log(&self, update: &crate::LogUpdate) -> Result<WrappedSinkResult, SinkError> {
+		let mut sink = self.sink.lock().unwrap();
+		match *sink {
 			Ok(ref mut s) => {
 				let cres = panic::catch_unwind(panic::AssertUnwindSafe(|| s.log(update)));
+				let mut disable_callback = |e| {
+					*sink = Err(e);
+					self.disabled.store(true, Ordering::SeqCst);
+				};
+
 				match cres {
-					Ok(res) => self.apply_policy_error(res),
-					Err(perr) => self.apply_policy_panic(&perr),
+					Ok(res) => self.apply_policy_error(res, &mut disable_callback),
+					Err(perr) => self.apply_policy_panic(&perr, &mut disable_callback),
 				}
 			}
 			Err(_) => Ok(WrappedSinkResult::Disabled),
@@ -190,13 +204,19 @@ impl WrappedSink {
 
 	/// Flushes the underlying [`Sink`].
 	#[inline(always)]
-	pub fn flush(&mut self) -> Result<WrappedSinkResult, SinkError> {
-		match self.sink {
+	pub fn flush(&self) -> Result<WrappedSinkResult, SinkError> {
+		let mut sink = self.sink.lock().unwrap();
+		match *sink {
 			Ok(ref mut s) => {
 				let cres = panic::catch_unwind(panic::AssertUnwindSafe(|| s.flush()));
+				let mut disable_callback = |e| {
+					*sink = Err(e);
+					self.disabled.store(true, Ordering::SeqCst);
+				};
+
 				match cres {
-					Ok(res) => self.apply_policy_error(res),
-					Err(perr) => self.apply_policy_panic(&perr),
+					Ok(res) => self.apply_policy_error(res, &mut disable_callback),
+					Err(perr) => self.apply_policy_panic(&perr, &mut disable_callback),
 				}
 			}
 			Err(_) => Ok(WrappedSinkResult::Disabled),
@@ -265,7 +285,7 @@ mod sink_wrapper {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
-			let mut ws = WrappedSink::new((sink.clone(), *policy)).unwrap();
+			let ws = WrappedSink::new((sink.clone(), *policy)).unwrap();
 			let got = ws.log(&update);
 
 			assert_eq!(ws.disabled(), *want_disabled, "expected WrappedSink::disabled() = {want_disabled:?} for {sink:?} + {policy:?}");

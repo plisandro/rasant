@@ -1,8 +1,8 @@
 use core::panic;
 use ntime::Timestamp;
 use std::error::Error;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use crate::attributes;
 use crate::attributes::Value;
@@ -167,9 +167,9 @@ impl<'i> Logger {
 				self.trace_with(
 					"new log sink failed to initialize",
 					[
-						("failure_policy", Value::from(wsink.failure_policy().to_str())),
-						("error", Value::from(wsink.error().map(|e| e.to_string()))),
-						("total_sinks", Value::from(self.sinks.len() as u64)),
+						("failure_policy", wsink.failure_policy().to_str().into()),
+						("error", wsink.error_value()),
+						("total_sinks", (self.sinks.len() as u64).into()),
 					],
 				);
 			}
@@ -179,7 +179,7 @@ impl<'i> Logger {
 
 		let name = wsink.name().to_owned();
 		let failure_policy = wsink.failure_policy();
-		self.sinks.push(Arc::new(Mutex::new(wsink)));
+		self.sinks.push(Arc::new(wsink));
 
 		self.trace_with(
 			"added new log sink",
@@ -209,7 +209,7 @@ impl<'i> Logger {
 	/// Note that [`Filter`]s are evaluated at logging time, and will introduce
 	/// latency regardless of whether the [`Logger`] is async or not.
 	pub fn add_filter<T: Filter + Send + 'static>(&mut self, source: impl FilterSource<T>) -> &mut Self {
-		let mut wfilter = match WrappedFilter::new(source) {
+		let wfilter = match WrappedFilter::new(source) {
 			Ok(res) => res,
 			Err(e) => panic!("failed to add logging filter: {e}"),
 		};
@@ -220,7 +220,7 @@ impl<'i> Logger {
 					"new log filter failed to initialize",
 					[
 						("failure_policy", Value::from(wfilter.failure_policy().to_str())),
-						("error", Value::from(wfilter.error().map(|e| e.to_string()))),
+						("error", wfilter.error_value()),
 						("total_filters", Value::from(self.filters.len() as u64)),
 					],
 				);
@@ -240,7 +240,7 @@ impl<'i> Logger {
 				],
 			);
 		}
-		self.filters.push(Arc::new(Mutex::new(wfilter)));
+		self.filters.push(Arc::new(wfilter));
 
 		self
 	}
@@ -307,19 +307,15 @@ impl<'i> Logger {
 		let do_log = |update: &LogUpdate, sinks_disabled: &mut bool, filters_disabled: &mut bool| {
 			// check update against filters
 			let mut filter_skip = false;
-			for mwf in self.filters.iter() {
-				let mut wf = mwf.lock().unwrap();
-				if wf.disabled() {
-					continue;
-				}
-
+			for wf in self.filters.iter() {
 				match wf.skip(update) {
 					Err(e) => {
-						// drop the WrappedFilter mutex before panicking, so it doesn't get
-						// (unnecessarily) poisoned.
-						let name = wf.name().to_owned();
-						drop(wf);
-						panic!("failed to evaluate filter \"{name}\" at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
+						panic!(
+							"failed to evaluate filter \"{name}\" at \"{file}\", line {line}: {e}",
+							name = wf.name().to_owned(),
+							file = loc.file(),
+							line = loc.line()
+						);
 					}
 					Ok(r) => match r {
 						WrappedFilterResult::Pass => (),
@@ -327,7 +323,7 @@ impl<'i> Logger {
 							filter_skip = true;
 							break;
 						}
-						WrappedFilterResult::Disabled => *filters_disabled = true,
+						WrappedFilterResult::Disabled => *filters_disabled |= !wf.reported(),
 					},
 				}
 			}
@@ -337,32 +333,31 @@ impl<'i> Logger {
 
 			// send log update to all sinks
 			let mut did_log = false;
-			for mws in self.sinks.iter() {
-				let mut ws = mws.lock().unwrap();
-				if ws.disabled() {
-					// account for any sinks disabled during a flush
-					*sinks_disabled |= !ws.reported();
-					continue;
-				}
-
+			for ws in self.sinks.iter() {
 				if self.is_async {
-					did_log = true;
-					drop(ws);
-					queue::log(mws, update);
+					match ws.disabled() {
+						true => *sinks_disabled |= !ws.reported(),
+						false => {
+							queue::log(ws, update);
+							did_log = true;
+						}
+					}
 					continue;
 				}
 
 				match ws.log(update) {
 					Err(e) => {
-						let name = ws.name().to_owned();
-						drop(ws);
-
 						let loc = panic::Location::caller();
-						panic!("failed to log update {update:?} on sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
+						panic!(
+							"failed to log update {update:?} on sink {name} at \"{file}\", line {line}: {e}",
+							name = ws.name().to_owned(),
+							file = loc.file(),
+							line = loc.line()
+						);
 					}
 					Ok(r) => match r {
 						WrappedSinkResult::Ok => did_log = true,
-						WrappedSinkResult::Disabled => *sinks_disabled = true,
+						WrappedSinkResult::Disabled => *sinks_disabled |= !ws.reported(),
 					},
 				}
 			}
@@ -409,25 +404,18 @@ impl<'i> Logger {
 
 			if filters_disabled {
 				filters_disabled = false;
-				for mwf in self.filters.iter() {
-					let mut wf = mwf.lock().unwrap();
-					if !wf.disabled() || wf.reported() {
+				for wf in self.filters.iter() {
+					if !wf.disabled() || wf.set_reported() {
 						continue;
 					}
 
-					// TODO: rework once Errors are supported as Values.
-					let val_error = Value::from(wf.error().map(|e| e.to_string()));
-					let val_name = Value::from(String::from(wf.name()));
-					let val_failure_policy = Value::from(wf.failure_policy().to_str());
-
-					wf.set_reported();
-					drop(wf);
 					do_trace_log(
 						"log filter disabled",
 						&[
-							("error", val_error),
-							("name", val_name),
-							("failure_policy", val_failure_policy),
+							// TODO: rework once Errors are supported as Values.
+							("error", wf.error_value()),
+							("name", String::from(wf.name()).into()),
+							("failure_policy", wf.failure_policy().to_str().into()),
 							("total_filters", (self.filters.len() as u64).into()),
 						],
 						&mut sinks_disabled,
@@ -438,25 +426,18 @@ impl<'i> Logger {
 
 			if sinks_disabled {
 				sinks_disabled = false;
-				for msf in self.sinks.iter() {
-					let mut ws = msf.lock().unwrap();
-					if !ws.disabled() || ws.reported() {
+				for ws in self.sinks.iter() {
+					if !ws.disabled() || ws.set_reported() {
 						continue;
 					}
 
-					// TODO: rework once Errors are supported as Values.
-					let val_error = Value::from(ws.error().map(|e| e.to_string()));
-					let val_name = Value::from(String::from(ws.name()));
-					let val_failure_policy = Value::from(ws.failure_policy().to_str());
-
-					ws.set_reported();
-					drop(ws);
 					do_trace_log(
 						"log sink disabled",
 						&[
-							("error", val_error),
-							("name", val_name),
-							("failure_policy", val_failure_policy),
+							// TODO: rework once Errors are supported as Values.
+							("error", ws.error_value()),
+							("name", String::from(ws.name()).into()),
+							("failure_policy", ws.failure_policy().to_str().into()),
 							("total_sinks", (self.sinks.len() as u64).into()),
 						],
 						&mut sinks_disabled,
@@ -595,13 +576,11 @@ impl<'i> Logger {
 	/// log messages. The method will not lock, and return immediately, but actual flushes
 	/// will materialize later.
 	pub fn flush(&mut self) -> &Self {
-		for mws in self.sinks.iter() {
+		for ws in self.sinks.iter() {
 			if self.is_async {
-				queue::flush(mws);
+				queue::flush(ws);
 				continue;
 			}
-
-			let mut ws = mws.lock().unwrap();
 			if ws.disabled() {
 				continue;
 			}
@@ -609,11 +588,13 @@ impl<'i> Logger {
 			// ignore sink results upon success. any disabled sinks are (intentionally) reported
 			// later at log write time, best-effort, instead of in the middle of a logger flush.
 			if let Err(e) = ws.flush() {
-				let name = ws.name().to_owned();
-				drop(ws);
-
 				let loc = panic::Location::caller();
-				panic!("failed to flush sink {name} at \"{file}\", line {line}: {e}", file = loc.file(), line = loc.line());
+				panic!(
+					"failed to flush sink {name} at \"{file}\", line {line}: {e}",
+					name = ws.name().to_owned(),
+					file = loc.file(),
+					line = loc.line()
+				);
 			}
 		}
 

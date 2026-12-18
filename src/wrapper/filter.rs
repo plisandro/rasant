@@ -2,7 +2,10 @@
 
 use std::any::Any;
 use std::panic;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::attributes::value::Value;
 use crate::filter::{Filter, FilterError, FilterResult};
 use crate::policy::FilterFailurePolicy;
 
@@ -62,9 +65,10 @@ impl<T: Filter> FilterSource<T> for (Result<T, FilterError>, FilterFailurePolicy
 /// A [`Filter`] wrapper.
 pub struct WrappedFilter {
 	name: String,
-	filter: Result<Box<dyn Filter + Send>, FilterError>,
+	filter: Mutex<Result<Box<dyn Filter + Send>, FilterError>>,
 	policy: FilterFailurePolicy,
-	reported: bool,
+	disabled: AtomicBool,
+	reported: AtomicBool,
 }
 
 impl WrappedFilter {
@@ -75,16 +79,18 @@ impl WrappedFilter {
 		match src.into_filter_result() {
 			Ok(f) => Ok(Self {
 				name: f.name().into(),
-				filter: Ok(Box::new(f)),
+				filter: Mutex::new(Ok(Box::new(f))),
 				policy,
-				reported: false,
+				disabled: AtomicBool::new(false),
+				reported: AtomicBool::new(false),
 			}),
 			Err(e) => match policy {
 				FilterFailurePolicy::Disable => Ok(Self {
 					name: "[disabled Filter]".into(),
-					filter: Err(e),
+					filter: Mutex::new(Err(e)),
 					policy,
-					reported: false,
+					disabled: AtomicBool::new(true),
+					reported: AtomicBool::new(false),
 				}),
 				_ => Err(e),
 			},
@@ -92,30 +98,32 @@ impl WrappedFilter {
 	}
 
 	/// Updates the error state for a [`WrappedFilter`] as reported.
+	/// Returns the previous state for the reported flag.
 	#[inline(always)]
-	pub fn set_reported(&mut self) {
-		self.reported = true;
+	pub fn set_reported(&self) -> bool {
+		self.reported.swap(true, Ordering::AcqRel)
 	}
 
 	/// Checks whether the error state for a [`WrappedFilter`] was reported.
 	#[inline(always)]
 	pub fn reported(&self) -> bool {
-		self.filter.is_err() && self.reported
+		self.disabled.load(Ordering::Relaxed) && self.reported.load(Ordering::Relaxed)
 	}
 
 	/// Returns whether the [`WrappedFilter`] is disabled.
 	#[inline(always)]
 	pub fn disabled(&self) -> bool {
-		self.filter.is_err()
+		self.disabled.load(Ordering::Relaxed)
 	}
 
-	/// Returns the error state for a [`WrappedFilter`].
+	/// Returns the error state for a [`WrappedFilter`] as a [`Value`].
 	#[inline(always)]
-	pub fn error(&self) -> Option<&FilterError> {
-		match self.filter {
+	pub fn error_value<'f>(&'f self) -> Value<'f> {
+		match *self.filter.lock().unwrap() {
 			Ok(_) => None,
-			Err(ref e) => Some(e),
+			Err(ref e) => Some(e.to_string()),
 		}
+		.into()
 	}
 
 	/// Returns the [`FilterFailurePolicy`] associated with a [`WrappedFilter`]
@@ -130,15 +138,12 @@ impl WrappedFilter {
 		self.name.as_str()
 	}
 
-	/// Flags the [`WrappedFilter`] as disabled because of a given [`FilterError`].
-	#[inline(always)]
-	fn disable(&mut self, err: FilterError) {
-		self.filter = Err(err);
-	}
-
 	/// Applies [`Filter`::skip()`] failure policies for a in-[`Filter`] panic.
 	#[inline(always)]
-	fn apply_skip_policy_panic(&mut self, panic_payload: &Box<dyn Any + Send>) -> Result<WrappedFilterResult, FilterError> {
+	fn apply_skip_policy_panic<C>(&self, panic_payload: &Box<dyn Any + Send>, mut disable_callback: C) -> Result<WrappedFilterResult, FilterError>
+	where
+		C: FnMut(FilterError),
+	{
 		let panic_str = if let Some(s) = panic_payload.downcast_ref::<&str>() {
 			s
 		} else if let Some(s) = panic_payload.downcast_ref::<String>() {
@@ -147,7 +152,7 @@ impl WrappedFilter {
 			"[unknown]"
 		};
 
-		self.disable(FilterError::from(format!("Filter poisoned by panic: {panic_str}")));
+		disable_callback(FilterError::from(format!("Filter poisoned by panic: {panic_str}")));
 
 		match self.policy {
 			FilterFailurePolicy::Disable => Ok(WrappedFilterResult::Disabled),
@@ -157,7 +162,10 @@ impl WrappedFilter {
 
 	/// Applies [`Filter`::skip()`] failure policies for a [`FilterResult`].
 	#[inline(always)]
-	fn apply_skip_policy_error(&mut self, res: FilterResult) -> Result<WrappedFilterResult, FilterError> {
+	fn apply_skip_policy_error<C>(&self, res: FilterResult, mut disable_callback: C) -> Result<WrappedFilterResult, FilterError>
+	where
+		C: FnMut(FilterError),
+	{
 		match res {
 			Ok(p) => Ok(if p { WrappedFilterResult::Skip } else { WrappedFilterResult::Pass }),
 			Err(e) => match self.policy {
@@ -165,7 +173,7 @@ impl WrappedFilter {
 				FilterFailurePolicy::Panic => Err(e),
 				// disable the filter altogether
 				FilterFailurePolicy::Disable => {
-					self.disable(e);
+					disable_callback(e);
 					Ok(WrappedFilterResult::Disabled)
 				}
 				// ignore the error, return "pass"
@@ -178,13 +186,19 @@ impl WrappedFilter {
 
 	/// Evaluates whether a [`LogUpdate`] is skipped by the underlying [`Filter`].
 	#[inline(always)]
-	pub fn skip(&mut self, update: &crate::LogUpdate) -> Result<WrappedFilterResult, FilterError> {
-		match self.filter {
+	pub fn skip(&self, update: &crate::LogUpdate) -> Result<WrappedFilterResult, FilterError> {
+		let mut filter = self.filter.lock().unwrap();
+		match *filter {
 			Ok(ref mut f) => {
 				let cres = panic::catch_unwind(panic::AssertUnwindSafe(|| f.skip(update)));
+				let mut disable_callback = |e| {
+					*filter = Err(e);
+					self.disabled.store(true, Ordering::SeqCst);
+				};
+
 				match cres {
-					Ok(res) => self.apply_skip_policy_error(res),
-					Err(perr) => self.apply_skip_policy_panic(&perr),
+					Ok(res) => self.apply_skip_policy_error(res, &mut disable_callback),
+					Err(perr) => self.apply_skip_policy_panic(&perr, &mut disable_callback),
 				}
 			}
 			Err(_) => Ok(WrappedFilterResult::Disabled),
@@ -267,7 +281,7 @@ mod filter_wrapper {
 			let attrs = Map::new();
 			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
-			let mut wf = WrappedFilter::new((filter.clone(), *policy)).unwrap();
+			let wf = WrappedFilter::new((filter.clone(), *policy)).unwrap();
 			let got = wf.skip(&update);
 
 			assert_eq!(wf.disabled(), *want_disabled, "expected WrappedFilter::disabled() = {want_disabled:?} for {filter:?} + {policy:?}");

@@ -291,8 +291,7 @@ impl AsyncHandler {
 
 				let mut ops = pop_queue.iter();
 				while let Some(op) = ops.next() {
-					if let Some(mws) = op.get_flush() {
-						let mut ws = mws.lock().unwrap();
+					if let Some(ws) = op.get_flush() {
 						// re-check disabled status; this might have changed sine the op was queued
 						if ws.disabled() {
 							continue;
@@ -301,18 +300,15 @@ impl AsyncHandler {
 						// ignore sink results upon success; disabled sinks are fully handled within Loggers.
 						if let Err(e) = ws.flush() {
 							let name = ws.name().to_owned();
-							drop(ws);
 							panic!("async flush for sink {name} failed: {e}");
 						}
-					} else if let Some((mws, update)) = op.get_log_update() {
-						let mut ws = mws.lock().unwrap();
+					} else if let Some((ws, update)) = op.get_log_update() {
 						if ws.disabled() {
 							continue;
 						}
 
 						if let Err(e) = ws.log(&update) {
 							let name = ws.name().to_owned();
-							drop(ws);
 							panic!("async log update {update:?} on sink {name} failed: {e}");
 						}
 					} else {
