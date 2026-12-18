@@ -2,6 +2,19 @@
 //!
 //! This module defines the [`Sink`] trait for sinks, and
 //! exports all available sink types.
+//!
+//! ## Third-Party Sinks
+//!
+//! Rasant supports third-party sink implementations; the only requirement
+//! is for the [`Sink`] trait to be implemented on a [`Send`] + `'static` type.
+//!
+//! Constructors for sinks can either return `impl `[`Sink`] (infallible
+//! initialization) or [`Result<impl Sink, SinkError>`] (fallible
+//! initialization); both types will be accepted by [`add_sink()`][crate::Logger::add_sink()].
+//!
+//! Note that Rasant has limited support for in-sink panic handling, which
+//! should not be relied upon; [`Sink`] implementations are expected to
+//! propagate errors through [`SinkError`]s when applicable.
 
 pub mod black_hole;
 pub mod file;

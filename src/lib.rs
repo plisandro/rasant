@@ -12,12 +12,14 @@
 //!   - *Blazing fast* performance, with zero allocations on most operations.
 //!   - [Level]ed, [structured](#attributes) contextual logging with [nanosecond precision](https://crates.io/crates/ntime).
 //!   - [Simple API](#basic-logging), with support for [stacked logging](#stacking).
-//!   - [Log filters](#filtering), including log sampling, with support for [third-party implementations](#third-party-filters).
+//!   - [Log filters](#filtering), including log sampling, with configurable [failure policies](#failure-policies-filters)
+//!     and support for [third-party implementations](#third-party-filters).
 //!   - [Highly configurable log sinks](#configuring-sinks):
 //!     - General I/O (files, stdout, stderr...) in text, JSON and [CBOR](https://cbor.io/) format.
 //!     - [systemd](https://systemd.io/)'s journald.
 //!     - syslog [RFC 3164](<https://datatracker.ietf.org/doc/html/rfc3164>) (classic BSD) and
 //!       [RFC 5424](<https://datatracker.ietf.org/doc/html/rfc5424>) (2009) protocols.
+//!     - Configurable [failure policies](#failure-policies-sinks).
 //!     - Support for [third-party sink implementations](#third-party-sinks).
 //!   - [Dynamic async logging](#asynchronous-logging) with constant lock time.
 //!
@@ -201,6 +203,26 @@
 //! r::warn!(log, "will");
 //! ```
 //!
+//! ## Failure Policies
+//!
+//! Rasant [sink]s and [filter]s, both internal and third-party, can be configured with
+//! different failure policy settings to cleanly handle initialization errors, and
+//! run-time errors/panics.
+//!
+//! ```rust,no_run
+//! use rasant as r;
+//!
+//! // Log to stdout, with a secondary output into a file. Storage routinely
+//! // runs out of disk space, so let's be real lazy and ignore I/O errors.
+//! let mut log = r::Logger::new();
+//! log
+//!     .add_sink(r::sink::stdout::default())
+//!     .add_sink((r::sink::log_file::default(), r::SinkFailurePolicy::Ignore))
+//!     .set_all_levels();
+//!
+//! r::info!(log, "hello world");
+//! ```
+//!
 //! # Concepts
 //!
 //! Rasant is a structured logging library: it logs messages with a set of associated
@@ -221,6 +243,25 @@
 //! [Sink][sink]s are configurable destinations for log updates, of which [logger][Logger]s
 //! can have an arbitrary number of instances associated with. When a log operation
 //! is performed, [logger][Logger]s dispatch log writes to each of its [sink]s, in sequence.
+//!
+//! <a id="failure-policies-sinks"></a>
+//! ### Failure Policies
+//!
+//! By default, Rasant will panic upon [sink] initialization and/or runtime failures.
+//! [Sink][sink]s can however be configured with an optional [failure policy][SinkFailurePolicy],
+//! controlling behavior upon [sink] runtime panics or errors.
+//!
+//! Supported modes are:
+//!
+//!   * [`SinkFailurePolicy::Panic`]: [Sink][`sink`] errors at initialization time, or
+//!     errors/panics at run time, are surfaced as [panic][`std::panic!`]s. This
+//!     is the default.
+//!   * [`SinkFailurePolicy::Disable`]: No-op failures; [`sink`] errors at
+//!     initialization time, or errors/panics at run time, cause the sink to be
+//!     disabled and no longer accessed.
+//!   * [`SinkFailurePolicy::Ignore`]: [Sink][`sink`] errors at run time are
+//!     ignored. Initialization errors and [panic][`std::panic!`]s
+//!     are re-surfaced as [panic][`std::panic!`]s by [logger](Logger)s.
 //!
 //! ### Third-Party Sinks
 //!
@@ -329,6 +370,29 @@
 //! asynchronous mode; as a result, every [filter] will introduce additional latency
 //! on **all** log operations for that [logger](Logger).
 //!
+//! <a id="failure-policies-filters"></a>
+//! ### Failure Policies
+//!
+//! By default, Rasant will panic upon [filter] initialization and/or runtime failures.
+//! [Filter][filter]s can however be configured with an optional
+//! [failure policy][FilterFailurePolicy], controlling behavior upon [filter] runtime
+//! panics or errors.
+//!
+//! Supported modes are:
+//!
+//!   * [`FilterFailurePolicy::Panic`]: [Filter][`filter`] errors at initialization
+//!     time, or errors/panics at run time, are surfaced as [panic][`std::panic!`]s.
+//!     This is the default.
+//!   * [`FilterFailurePolicy::Disable`]: No-op failures; [`filter`] errors at
+//!     initialization time, or errors/panics at run time, cause the [`filter`]
+//!     to be disabled, and no longer accessed.
+//!   * [`FilterFailurePolicy::Pass`]: [Filter][`filter`] errors at run time
+//!     are treated as "pass". Initialization errors and [panic][`std::panic!`]s
+//!     are re-surfaced as [panic][`std::panic!`]s by [logger](Logger)s.
+//!   * [`FilterFailurePolicy::Skip`]: [Filter][`filter`] errors at run time
+//!     are treated as "skip". Initialization errors and [panic][`std::panic!`]s
+//!     are re-surfaced as [panic][`std::panic!`]s by [logger](Logger)s.
+//!
 //! ### Third-Party Filters
 //!
 //! If Rasant's built-in filters don't fulfill your needs, these can be easily
@@ -350,11 +414,14 @@
 //!
 //! ## Error Handling
 //!
-//! For performance's sake, very few operations in Rasant's public API return errors, and
-//! will [panic][`std::panic!`] upon failures instead.
+//! All of Rasant's public API logging methods are deemed infallible, and will
+//! [panic][`std::panic!`] upon failures - internal errors are essentially unrecoverable.
 //!
-//! Pretty much all errors related to logging are unrecoverable anyway - these will either
-//! happen at initialization time, or when trying to write to a [sink].
+//! Runtime [sink] and [filter] failures will also [panic][`std::panic!`] by default,
+//! but these can optionally apply [configuration policies](#failure-policies) to
+//! fine-tune behavior upon failures. For example, low-importance sinks can be
+//! disabled on errors, or have errors ignored, instead of bringing the entire process
+//! down with them.
 //!
 //! # Repository
 //!

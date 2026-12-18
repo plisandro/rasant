@@ -29,11 +29,12 @@ operations. Can't wait that long? There's built-in [async support](#asynchronous
   - [Blazing fast](assets/benchmarks.md) performance, with [zero allocations](assets/why_rasant.md#zero-allocations) on most operations.
   - Leveled, [structured](#attributes) contextual logging with [nanosecond precision](https://github.com/plisandro/ntime).
   - [Simple API](#basic-examples), with support for [stacked logging](#stacking).
-  - [Log filters](#filtering), including log sampling, with support for third-party implementations.
+  - [Log filters](#filtering), including log sampling, with configurable [failure policies](#failure-policies) and support for third-party implementations.
   - [Highly configurable log sinks](#configuring-sinks):
     - General I/O (files, stdout, stderr...) in text, JSON and [CBOR](https://cbor.io/) format.
     - [systemd](https://systemd.io/)'s journald.
     - syslog [RFC 3164](https://datatracker.ietf.org/doc/html/rfc3164) (classic BSD) and [RFC 5424](https://datatracker.ietf.org/doc/html/rfc5424) (2009) protocols.
+    - Configurable [failure policies](#failure-policies).
     - Support for third-party sink implementations.
   - [Dynamic async logging](#asynchronous-logging) with constant lock time.
 
@@ -228,6 +229,26 @@ r::info!(log, "this will not log");
 r::debug!(log, "but");
 r::fatal!(log, "these");
 r::warn!(log, "will");
+```
+
+### Failure Policies
+
+Rasant sinks and filters, both internal and third-party, can be configured with
+different failure policy settings to cleanly handle initialization errors, and
+run-time errors/panics.
+
+```rust
+use rasant as r;
+
+// Log to stdout, with a secondary output into a file. Storage routinely
+// runs out of disk space, so let's be real lazy and ignore I/O errors.
+let mut log = r::Logger::new();
+log
+    .add_sink(r::sink::stdout::default())
+    .add_sink((r::sink::log_file::default(), r::SinkFailurePolicy::Ignore))
+    .set_all_levels();
+
+r::info!(log, "hello world");
 ```
 
 ## Documentation

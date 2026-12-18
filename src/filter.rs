@@ -2,6 +2,19 @@
 //!
 //! This module defines the [`Filter`] traits for filter, and
 //! exports all available filter types.
+//!
+//! ## Third-Party Filters
+//!
+//! Rasant supports third-party filter implementations; the only requirement
+//! is for the [`Filter`] trait to be implemented on a [`Send`] + `'static` type.
+//!
+//! Constructors for filters can either return `impl `[`Filter`] (infallible
+//! initialization) or [`Result<impl Filter, FilterError>`] (fallible
+//! initialization); both types will be accepted by [`add_filter()`][crate::Logger::add_filter()].
+//!
+//! Note that Rasant has limited support for in-filter panic handling, which
+//! should not be relied upon; [`Filter`] implementations are expected to
+//! propagate errors through [`FilterError`]s when applicable.
 
 pub mod level;
 pub mod matches;

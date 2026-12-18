@@ -155,7 +155,7 @@ impl<'i> Logger {
 	/// x.add_sink((Result<Sink, SinkError>, SinkFailurePolicy))
 	/// ```
 	///
-	/// At least one [`sink`][crate::sink] is required for logging operations to succeed.
+	/// At least one enabled [`sink`][crate::sink] is required for logging operations to succeed.
 	pub fn add_sink<T: Sink + Send + 'static>(&mut self, source: impl SinkSource<T>) -> &mut Self {
 		let wsink = match WrappedSink::new(source) {
 			Ok(res) => res,
