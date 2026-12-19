@@ -262,15 +262,7 @@ impl<'i> Logger {
 	}
 
 	/// Normalizes user provided log op parameters and performs a log write.
-	// TODO: make me immutable
-	fn log_expanded(
-		&mut self,
-		level: Level,
-		msg: &'i str,
-		attrs_1: impl AsRef<[(&'i str, Value<'i>)]>,
-		attrs_2: impl AsRef<[(&'i str, Value<'i>)]>,
-		loc: &'static panic::Location<'static>,
-	) -> &mut Self {
+	fn log_expanded(&self, level: Level, msg: &'i str, attrs_1: impl AsRef<[(&'i str, Value<'i>)]>, attrs_2: impl AsRef<[(&'i str, Value<'i>)]>, loc: &'static panic::Location<'static>) -> &Self {
 		if !self.enabled {
 			return self;
 		}
@@ -476,113 +468,113 @@ impl<'i> Logger {
 	/// Logs a message with a given level, and no additional attributes.
 	#[inline]
 	#[track_caller]
-	pub fn log(&mut self, level: Level, msg: &'i str) -> &mut Self {
+	pub fn log(&self, level: Level, msg: &'i str) -> &Self {
 		self.log_expanded(level, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a message with a given level and additional attribute [`Value`]s.
 	#[inline]
 	#[track_caller]
-	pub fn log_with(&mut self, level: Level, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn log_with(&self, level: Level, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(level, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Trace`] message, with no user-provided attributes, and the caller's filename and line number annotated as attributes.
 	#[inline]
 	#[track_caller]
-	pub fn trace(&mut self, msg: &'i str) -> &mut Self {
+	pub fn trace(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Trace, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Trace`] message, with additional attribute [`Value`]s. Caller's filename and line are also annotated as attributes.
 	#[inline]
 	#[track_caller]
-	pub fn trace_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn trace_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Trace, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Debug`] message, with no additional attributes.
 	#[inline]
-	pub fn debug(&mut self, msg: &'i str) -> &mut Self {
+	pub fn debug(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Debug, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Debug`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn debug_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn debug_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Debug, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Info`] message, with no additional attributes.
 	#[inline]
-	pub fn info(&mut self, msg: &'i str) -> &mut Self {
+	pub fn info(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Info, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Info`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn info_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn info_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Info, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Warning`] message, with no additional attributes.
 	#[inline]
-	pub fn warn(&mut self, msg: &'i str) -> &mut Self {
+	pub fn warn(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Warning, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Warning`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn warn_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn warn_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Warning, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Error`] message, with no additional attributes.
 	#[inline]
-	pub fn err(&mut self, msg: &'i str) -> &mut Self {
+	pub fn err(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Error, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Error`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn err_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn err_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Error, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Error`] message for a given [`Error`], with no additional attributes.
 	#[inline]
-	pub fn error<T: Error>(&mut self, error: T, msg: &'i str) -> &mut Self {
+	pub fn error<T: Error>(&self, error: T, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Error, msg, [], [(ATTRIBUTE_KEY_ERROR, Value::from(error.to_string()))], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Error`] message for a given [`Error`], with additional attribute [`Value`]s.
 	#[inline]
-	pub fn error_with<T: Error>(&mut self, error: T, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn error_with<T: Error>(&self, error: T, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Error, msg, attrs, [(ATTRIBUTE_KEY_ERROR, Value::from(error.to_string()))], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Fatal`] message, with no additional attributes.
 	#[inline]
-	pub fn fatal(&mut self, msg: &'i str) -> &mut Self {
+	pub fn fatal(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Fatal, msg, [], [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Fatal`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn fatal_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
+	pub fn fatal_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
 		self.log_expanded(Level::Fatal, msg, attrs, [], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Panic`] message, with no additional attributes, and panics the current process.
 	#[inline]
-	pub fn panic(&mut self, msg: &'i str) -> ! {
+	pub fn panic(&self, msg: &'i str) -> ! {
 		_ = self.log_expanded(Level::Panic, msg, [], [], panic::Location::caller());
 		panic!(r"rasant::logger::Logger::panic() didn't panic properly ¯\_(ツ)_/¯")
 	}
 
 	/// Logs a [`Level::Panic`] message, with additional attribute [`Value`]s, and panics the current process.
 	#[inline]
-	pub fn panic_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> ! {
+	pub fn panic_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> ! {
 		_ = self.log_expanded(Level::Panic, msg, attrs, [], panic::Location::caller());
 		panic!(r"rasant::logger::Logger::panic_with() didn't panic properly ¯\_(ツ)_/¯")
 	}
@@ -592,8 +584,7 @@ impl<'i> Logger {
 	/// If async mode is enabled, flushing is deferred via the same queue used to write
 	/// log messages. The method will not lock, and return immediately, but actual flushes
 	/// will materialize later.
-	// TODO: make me immutable
-	pub fn flush(&mut self) -> &Self {
+	pub fn flush(&self) -> &Self {
 		for ws in self.sinks.iter() {
 			if self.is_async {
 				queue::flush(ws);
