@@ -1,5 +1,6 @@
 use core::panic;
 use ntime::Timestamp;
+use std::cell::RefCell;
 use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,6 +21,13 @@ use crate::wrapper::sink::{SinkSource, WrappedSink, WrappedSinkResult};
 /// A global refcount of active [`Logger`]s.
 pub static GLOBAL_ACTIVE_LOGGERS: AtomicUsize = AtomicUsize::new(0);
 
+thread_local! {
+	/// A temporary [Map][`attributes::Map`] used by [`Logger`]s when processing
+	/// log updates; thread local storage guarantees this will never be concurrently
+	/// accessed.
+	static TMP_ATTRS: RefCell<attributes::Map> = RefCell::new(attributes::Map::new());
+}
+
 /// Base logger structure for Rasant.
 pub struct Logger {
 	enabled: bool,
@@ -29,7 +37,6 @@ pub struct Logger {
 	attributes: attributes::Map,
 	sinks: Vec<WrappedSinkRef>,
 	filters: Vec<WrappedFilterRef>,
-	common_attributes: attributes::Map,
 }
 
 impl Default for Logger {
@@ -52,7 +59,6 @@ impl<'i> Logger {
 			attributes: attributes::Map::new(),
 			sinks: Vec::with_capacity(DEFAULT_CAPACITY),
 			filters: Vec::with_capacity(DEFAULT_CAPACITY),
-			common_attributes: attributes::Map::new(),
 		}
 	}
 
@@ -260,6 +266,8 @@ impl<'i> Logger {
 		self
 	}
 
+	/// Normalizes user provided log op parameters and performs a log write.
+	// TODO: make me immutable
 	fn log_expanded<const X: usize, const Y: usize>(
 		&mut self,
 		level: Level,
@@ -281,30 +289,15 @@ impl<'i> Logger {
 
 		let when = Timestamp::now();
 
-		// do we need to expand attributes?
-		let attrs = match attrs_1.is_empty() && attrs_2.is_empty() && level != Level::Trace && level != Level::Panic {
-			true => &mut self.attributes,
-			false => {
-				// straight up copying and extending ephemeral attributes is the most efficient
-				// way to deal with potential collisions. trust me, i've tried everything else.
-				self.common_attributes.copy_from(&self.attributes);
-				attrs_1.iter().for_each(|(k, v)| self.common_attributes.insert_ref_ephemeral(k, v));
-				attrs_2.iter().for_each(|(k, v)| self.common_attributes.insert_ref_ephemeral(k, v));
-
-				if level == Level::Trace {
-					self.common_attributes.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, Value::from(loc.file()));
-					self.common_attributes.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, Value::from(loc.line()));
-				}
-				if level == Level::Panic {
-					self.common_attributes.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, Value::from(loc.file()));
-					self.common_attributes.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, Value::from(loc.line()));
-				}
-
-				&mut self.common_attributes
+		// main logging logic
+		let mut panic_msg: Option<String> = None;
+		let mut do_log = |update: &LogUpdate, sinks_disabled: &mut bool, filters_disabled: &mut bool| {
+			// if we're about to panic, parse the message before attempting to
+			// deliver the log update - and losing ownership.
+			if level == Level::Panic {
+				panic_msg = Some(format::as_panic_string(update));
 			}
-		};
 
-		let do_log = |update: &LogUpdate, sinks_disabled: &mut bool, filters_disabled: &mut bool| {
 			// check update against filters
 			let mut filter_skip = false;
 			for wf in self.filters.iter() {
@@ -371,18 +364,40 @@ impl<'i> Logger {
 			}
 		};
 
-		let update = LogUpdate::from((&when, level, self.depth, msg, attrs as &attributes::Map));
-
-		// if we're about to panic, parse the message before attempting to
-		// deliver the log update - and losing ownership.
-		let panic_msg: Option<String> = if level == Level::Panic { Some(format::as_panic_string(&update)) } else { None };
-
 		// flags whether any filters were disabled during the log process
 		let mut filters_disabled = false;
 		// flags whether any sinks were disabled during the log process
 		let mut sinks_disabled = false;
 
-		do_log(&update, &mut sinks_disabled, &mut filters_disabled);
+		// resolve attributes, expanding them if necessary
+		match attrs_1.is_empty() && attrs_2.is_empty() && level != Level::Trace && level != Level::Panic {
+			true => {
+				let update = LogUpdate::from((&when, level, self.depth, msg, &self.attributes));
+				do_log(&update, &mut sinks_disabled, &mut filters_disabled);
+			}
+			false => TMP_ATTRS.with(|rattrs| match rattrs.try_borrow_mut() {
+				Err(e) => panic!("failed to aqcquire temporary attributes::Map: {e}"),
+				Ok(mut tmp_attrs) => {
+					// straight up copying and extending ephemeral attributes is the most efficient
+					// way to deal with potential collisions. trust me, i've tried everything else.
+					tmp_attrs.copy_from(&self.attributes);
+					attrs_1.iter().for_each(|(k, v)| tmp_attrs.insert_ref_ephemeral(k, v));
+					attrs_2.iter().for_each(|(k, v)| tmp_attrs.insert_ref_ephemeral(k, v));
+
+					if level == Level::Trace {
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, loc.file().into());
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, loc.line().into());
+					}
+					if level == Level::Panic {
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, loc.file().into());
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, loc.line().into());
+					}
+
+					let update = LogUpdate::from((&when, level, self.depth, msg, &*tmp_attrs));
+					do_log(&update, &mut sinks_disabled, &mut filters_disabled);
+				}
+			}),
+		};
 
 		// log state for disabled sinks and filters, if any
 		while filters_disabled || sinks_disabled {
@@ -392,14 +407,19 @@ impl<'i> Logger {
 					return;
 				}
 
-				self.common_attributes.clear();
-				for (k, v) in attrs.iter() {
-					self.common_attributes.insert_ref(k, v);
-				}
+				TMP_ATTRS.with(|rattrs| match rattrs.try_borrow_mut() {
+					Err(e) => panic!("failed to aqcquire temporary attributes::Map for internal trace: {e}"),
+					Ok(mut tmp_attrs) => {
+						tmp_attrs.clear();
+						for (k, v) in attrs.iter() {
+							tmp_attrs.insert_ref(k, v);
+						}
 
-				let when = Timestamp::now();
-				let update = LogUpdate::from((&when, Level::Trace, self.depth, msg, &self.common_attributes));
-				do_log(&update, sinks_disabled, filters_disabled);
+						let when = Timestamp::now();
+						let update = LogUpdate::from((&when, Level::Trace, self.depth, msg, &*tmp_attrs));
+						do_log(&update, sinks_disabled, filters_disabled);
+					}
+				})
 			};
 
 			if filters_disabled {
@@ -575,6 +595,7 @@ impl<'i> Logger {
 	/// If async mode is enabled, flushing is deferred via the same queue used to write
 	/// log messages. The method will not lock, and return immediately, but actual flushes
 	/// will materialize later.
+	// TODO: make me immutable
 	pub fn flush(&mut self) -> &Self {
 		for ws in self.sinks.iter() {
 			if self.is_async {
@@ -623,7 +644,6 @@ impl Clone for Logger {
 			attributes: self.attributes.clone(),
 			sinks: self.sinks.clone(),
 			filters: self.filters.clone(),
-			common_attributes: attributes::Map::new(),
 		};
 		clone.set_async(self.is_async());
 
@@ -968,8 +988,8 @@ mod sinks {
 			(
 				SinkFailurePolicy::Disable,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
-				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=190\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=190\n\
 				2026-03-04 15:10:17.468 [TRA] log sink disabled error=\"MockSink is broken\" name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2\n\
 				2026-03-04 15:10:18.702 [INF] testing 123",
 			),
@@ -977,8 +997,8 @@ mod sinks {
 			(
 				SinkFailurePolicy::Ignore,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
-				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"ignore\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=184\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=190\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"ignore\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=190\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 		] {
@@ -1058,8 +1078,8 @@ mod filters {
 			(
 				FilterFailurePolicy::Disable,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=190\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=240\n\
 				2026-03-04 15:10:17.468 [INF] testing 123\n\
 				2026-03-04 15:10:18.702 [TRA] log filter disabled error=\"MockFilter is broken\" name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1",
 			),
@@ -1067,16 +1087,16 @@ mod filters {
 			(
 				FilterFailurePolicy::Pass,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=190\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=240\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(FilterFailurePolicy::Skip, Level::Info, ""),
 			(
 				FilterFailurePolicy::Skip,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=184\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=234",
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=190\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=240",
 			),
 		] {
 			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
