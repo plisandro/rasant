@@ -46,7 +46,7 @@ fn init_logger(mode: &BlackHoleMode) -> Logger {
 mod single {
 	use super::*;
 
-	fn run(bencher: Bencher, mut log: Logger) {
+	fn run(bencher: Bencher, log: Logger) {
 		bencher
 			.counter(counter::ItemsCount::new(BENCHMARK_LOG_ITEMS))
 			.with_inputs(|| BENCHMARK_LOG_ITEMS)

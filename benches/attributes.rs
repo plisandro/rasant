@@ -66,7 +66,7 @@ fn in_update<const N: usize>(bencher: Bencher) {
 	#[allow(clippy::incompatible_msrv)]
 	let attrs = attrs.as_array::<N>().unwrap();
 
-	bencher.with_inputs(|| (log.clone(), attrs.clone())).bench_local_values(|(mut log, attrs)| {
+	bencher.with_inputs(|| (log.clone(), attrs.clone())).bench_local_values(|(log, attrs)| {
 		log.info_with::<N>("attributes benchmark test", attrs);
 	});
 }

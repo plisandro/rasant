@@ -24,7 +24,7 @@ fn init_logger() -> Logger {
 mod no_arguments {
 	use super::*;
 
-	fn run(bencher: Bencher, mut log: Logger) {
+	fn run(bencher: Bencher, log: Logger) {
 		bencher.bench_local(|| {
 			r::info!(log, "benchmark test!");
 		});
@@ -48,7 +48,7 @@ mod no_arguments {
 mod single_argument {
 	use super::*;
 
-	fn run(bencher: Bencher, mut log: Logger) {
+	fn run(bencher: Bencher, log: Logger) {
 		bencher.bench_local(move || {
 			r::info!(log, "benchmark test!", foo = 12345);
 		});

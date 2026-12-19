@@ -53,7 +53,7 @@ mod async_handler {
 				let barrier = Arc::new(Barrier::new(N));
 
 				for _ in 0..thread_count {
-					let mut log = log.clone();
+					let log = log.clone();
 					let barrier = barrier.clone();
 
 					handles.push(thread::spawn(move || {
@@ -92,7 +92,7 @@ mod async_handler {
 		bencher
 			.counter(counter::ItemsCount::new(LOGGER_WRITES_PER_THREAD))
 			.with_inputs(|| (log.clone(), LOGGER_WRITES_PER_THREAD))
-			.bench_local_values(|(mut log, writes_per_thread)| {
+			.bench_local_values(|(log, writes_per_thread)| {
 				for _ in 0..writes_per_thread {
 					// log writes are minimal to ensure we measure lock time and not f.ex. attributes intialization.
 					log.info("cheap log op");
