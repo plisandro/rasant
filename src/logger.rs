@@ -937,6 +937,7 @@ mod sinks {
 	use super::*;
 
 	use crate::policy::SinkFailurePolicy;
+	#[cfg(not(target_env = "msvc"))]
 	use crate::sink;
 	use crate::sink::SinkError;
 	use crate::test_helpers::sink::{MockSink, MockSinkResult};
@@ -977,6 +978,8 @@ mod sinks {
 	}
 
 	#[test]
+	// TODO: Windows imposes a different filename format in caller_filename; figure out a clean solution for these.
+	#[cfg(not(target_env = "msvc"))]
 	fn broken_sink_non_panic() {
 		for (policy, level, want_out) in &[
 			// SinkFailurePolicy::Panic is tested by panic_sink_error()
@@ -1065,6 +1068,8 @@ mod filters {
 	}
 
 	#[test]
+	// TODO: Windows imposes a different filename format in caller_filename; figure out a clean solution for these.
+	#[cfg(not(target_env = "msvc"))]
 	fn broken_filter_non_panic() {
 		for (policy, level, want_out) in &[
 			// FilterFailurePolicy::Panic is tested by panic_filter_error()
