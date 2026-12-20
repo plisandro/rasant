@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::attributes::value::Value;
 use crate::policy::SinkFailurePolicy;
 use crate::sink::{Sink, SinkError, SinkResult};
+use crate::types::CachePadded;
 
 // Possible return values for a pass/skip [`WrappedSink`] inquiry.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,8 +67,8 @@ pub struct WrappedSink {
 	name: String,
 	sink: Mutex<Result<Box<dyn Sink + Send>, SinkError>>,
 	policy: SinkFailurePolicy,
-	disabled: AtomicBool,
-	reported: AtomicBool,
+	disabled: CachePadded<AtomicBool>,
+	reported: CachePadded<AtomicBool>,
 }
 
 impl WrappedSink {
@@ -80,16 +81,16 @@ impl WrappedSink {
 				name: f.name().into(),
 				sink: Mutex::new(Ok(Box::new(f))),
 				policy,
-				disabled: AtomicBool::new(false),
-				reported: AtomicBool::new(false),
+				disabled: CachePadded::new(AtomicBool::new(false)),
+				reported: CachePadded::new(AtomicBool::new(false)),
 			}),
 			Err(e) => match policy {
 				SinkFailurePolicy::Disable => Ok(Self {
 					name: "[disabled Sink]".into(),
 					sink: Mutex::new(Err(e)),
 					policy,
-					disabled: AtomicBool::new(true),
-					reported: AtomicBool::new(false),
+					disabled: CachePadded::new(AtomicBool::new(true)),
+					reported: CachePadded::new(AtomicBool::new(false)),
 				}),
 				_ => Err(e),
 			},
