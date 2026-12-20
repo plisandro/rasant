@@ -260,12 +260,12 @@ impl<'i> Logger {
 		self
 	}
 
-	fn log_expanded<const X: usize, const Y: usize>(
+	fn log_expanded(
 		&mut self,
 		level: Level,
 		msg: &'i str,
-		attrs_1: [(&'i str, Value); X],
-		attrs_2: [(&'i str, Value); Y],
+		attrs_1: impl AsRef<[(&'i str, Value<'i>)]>,
+		attrs_2: impl AsRef<[(&'i str, Value<'i>)]>,
 		loc: &'static panic::Location<'static>,
 	) -> &mut Self {
 		if !self.enabled {
@@ -282,6 +282,8 @@ impl<'i> Logger {
 		let when = Timestamp::now();
 
 		// do we need to expand attributes?
+		let attrs_1 = attrs_1.as_ref();
+		let attrs_2 = attrs_2.as_ref();
 		let attrs = match attrs_1.is_empty() && attrs_2.is_empty() && level != Level::Trace && level != Level::Panic {
 			true => &mut self.attributes,
 			false => {
@@ -466,7 +468,7 @@ impl<'i> Logger {
 	/// Logs a message with a given level and additional attribute [`Value`]s.
 	#[inline]
 	#[track_caller]
-	pub fn log_with<const L: usize>(&mut self, level: Level, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn log_with(&mut self, level: Level, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(level, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -480,7 +482,7 @@ impl<'i> Logger {
 	/// Logs a [`Level::Trace`] message, with additional attribute [`Value`]s. Caller's filename and line are also annotated as attributes.
 	#[inline]
 	#[track_caller]
-	pub fn trace_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn trace_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Trace, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -492,7 +494,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Debug`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn debug_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn debug_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Debug, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -504,7 +506,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Info`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn info_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn info_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Info, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -516,7 +518,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Warning`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn warn_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn warn_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Warning, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -528,7 +530,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Error`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn err_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn err_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Error, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -540,7 +542,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Error`] message for a given [`Error`], with additional attribute [`Value`]s.
 	#[inline]
-	pub fn error_with<T: Error, const L: usize>(&mut self, error: T, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn error_with<T: Error>(&mut self, error: T, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Error, msg, attrs, [(ATTRIBUTE_KEY_ERROR, Value::from(error.to_string()))], panic::Location::caller())
 	}
 
@@ -552,7 +554,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Fatal`] message, with additional attribute [`Value`]s.
 	#[inline]
-	pub fn fatal_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> &mut Self {
+	pub fn fatal_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &mut Self {
 		self.log_expanded(Level::Fatal, msg, attrs, [], panic::Location::caller())
 	}
 
@@ -565,7 +567,7 @@ impl<'i> Logger {
 
 	/// Logs a [`Level::Panic`] message, with additional attribute [`Value`]s, and panics the current process.
 	#[inline]
-	pub fn panic_with<const L: usize>(&mut self, msg: &'i str, attrs: [(&'i str, Value); L]) -> ! {
+	pub fn panic_with(&mut self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> ! {
 		_ = self.log_expanded(Level::Panic, msg, attrs, [], panic::Location::caller());
 		panic!(r"rasant::logger::Logger::panic_with() didn't panic properly ¯\_(ツ)_/¯")
 	}
@@ -750,6 +752,32 @@ mod attribute_handling {
 
 	use crate::attributes::Scalar;
 	use crate::sink;
+
+	#[test]
+	fn attribute_sources() {
+		let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
+			mock_time: true,
+			..sink::memory::MemoryConfig::default()
+		});
+		let mem_sink_output = mem_sink.output();
+
+		let mut log = Logger::new();
+		log.set_level(Level::Info).add_sink(mem_sink);
+
+		log.info_with("array parameters", [("int", 123_u64.into()), ("bool", true.into())]);
+		log.info_with("slice parameters", &[("string", "hello!".into()), ("float", (1.23456_f64).into())]);
+
+		let attrs: Vec<(&str, Value)> = vec![("optional", Option::<bool>::None.into()), ("pointer", 3483934_usize.into())];
+		log.info_with("Vec ref parameters", &attrs);
+		log.info_with("Vec parameters", attrs);
+
+		let want = "2026-03-04 15:10:15.000 [INF] array parameters int=123 bool=true\n\
+		    2026-03-04 15:10:16.234 [INF] slice parameters string=\"hello!\" float=1.23456\n\
+			2026-03-04 15:10:17.468 [INF] Vec ref parameters optional=<none> pointer=0x35291e\n\
+			2026-03-04 15:10:18.702 [INF] Vec parameters optional=<none> pointer=0x35291e";
+
+		assert_eq!(mem_sink_output.as_string(), want);
+	}
 
 	#[test]
 	fn set_casting() {
