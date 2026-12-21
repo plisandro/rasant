@@ -173,7 +173,7 @@ paramount.
 ### tracing
 
 [tracing](https://crates.io/crates/tracing) is [Tokio](https://crates.io/crates/tokio)'s
-structured log solution, which can also be used standalone, and has over time became
+structured logging library, which can also be used standalone, and has over time became
 the de facto log solution for most Rust projects. As such, it's well-maintained and
 very mature, with plenty of third party extension crates available.
 

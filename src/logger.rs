@@ -149,7 +149,7 @@ impl<'i> Logger {
 	/// infallible sources, with an optional [failure policy][crate::policy::SinkFailurePolicy]
 	/// to configure behavior upon errors. Failed sinks will otherwise panic by default.
 	///
-	/// ```text
+	/// ```rust,ignore
 	/// x.add_sink(Sink)
 	/// x.add_sink((Sink, SinkFailurePolicy))
 	/// x.add_sink(Result<Sink, SinkError>)
@@ -200,7 +200,7 @@ impl<'i> Logger {
 	/// with an optional [failure policy][crate::policy::FilterFailurePolicy] to
 	/// configure behavior upon errors. Failed filters will otherwise panic by default.
 	///
-	/// ```text
+	/// ```rust,ignore
 	/// x.add_filter(Filter)
 	/// x.add_filter((Filter, FilterFailurePolicy))
 	/// x.add_filter(Result<Filter, FilterError>)

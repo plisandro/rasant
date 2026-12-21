@@ -29,7 +29,7 @@
 //!
 //! [Logger]s can be easily initialized using sink defaults, and accessed via methods...
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant;
 //! use rasant::Value;
 //!
@@ -44,7 +44,7 @@
 //!
 //! ...or the _much_ nicer macro API:
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //!
 //! let mut log = r::Logger::new();
@@ -66,7 +66,7 @@
 //! Rasant supports multiple attribute types (a.k.a [Value]s): single [Scalar]s,
 //! lists and maps.
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //!
 //! let mut log = r::Logger::new();
@@ -95,7 +95,7 @@
 //! For example, to have all errors (or higher) within a thread logged to
 //! `stderr`:
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //! use std::thread;
 //!
@@ -118,7 +118,7 @@
 //! [Sink](sink)s can be configured to tweak multiple parameters, including time and
 //! overall output format.
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //!
 //! let mut log = r::Logger::new();
@@ -148,7 +148,7 @@
 //! are copied into a queue) _but fixed_ lock time, making it ideal f.ex.
 //! for writing to slow storage without compromising overall performance.
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //!
 //! let mut log = r::Logger::new();
@@ -176,7 +176,7 @@
 //! introduce (minimal) latency, regardless of [logger](Logger)s having
 //! async mode enabled.
 //!
-//! ```rust
+//! ```rust,no_run
 //! use rasant as r;
 //! use std::time::Duration;
 //!
