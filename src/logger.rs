@@ -281,7 +281,7 @@ impl<'i> Logger {
 		let mut do_log = |update: &LogUpdate, sinks_disabled: &mut bool, filters_disabled: &mut bool| {
 			// if we're about to panic, parse the message before attempting to
 			// deliver the log update - and losing ownership.
-			if level == Level::Panic {
+			if *update.level() == Level::Panic && panic_msg.is_none() {
 				panic_msg = Some(format::as_panic_string(update));
 			}
 
