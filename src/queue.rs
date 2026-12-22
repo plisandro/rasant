@@ -228,6 +228,8 @@ struct AsyncHandler {
 	closed: Arc<AtomicBool>,
 	finished: Arc<(Mutex<bool>, Condvar)>,
 	refcount: AtomicUsize,
+	// in-handler errors are stored as Strings, as these are only surfaced via panics
+	error: Arc<OnceLock<String>>,
 }
 
 impl AsyncHandler {
@@ -239,6 +241,7 @@ impl AsyncHandler {
 			closed: Arc::new(AtomicBool::new(false)),
 			finished: Arc::new((Mutex::new(false), Condvar::new())),
 			refcount: AtomicUsize::new(0),
+			error: Arc::new(OnceLock::new()),
 		}
 	}
 
@@ -255,6 +258,10 @@ impl AsyncHandler {
 	}
 
 	fn start_actuator(&self) {
+		if let Some(e) = self.error.get() {
+			panic!("unable to start AsyncHandler actuator due to error state: {e}")
+		}
+
 		let mut actuator_lock = self.actuator.write().unwrap();
 		if actuator_lock.is_some() {
 			return;
@@ -270,9 +277,10 @@ impl AsyncHandler {
 		let queue_push_b = self.queue_push_b.clone();
 		let closed_ref = self.closed.clone();
 		let finished_ref = self.finished.clone();
+		let error_ref = self.error.clone();
 
 		let actuator = thread::spawn(move || {
-			loop {
+			'main: loop {
 				let (pop_queue, push_queue) = match queue_push_b.load(Ordering::Acquire) {
 					false => (&queues.0, &queues.1),
 					true => (&queues.1, &queues.0),
@@ -299,8 +307,9 @@ impl AsyncHandler {
 
 						// ignore sink results upon success; disabled sinks are fully handled within Loggers.
 						if let Err(e) = ws.flush() {
-							let name = ws.name().to_owned();
-							panic!("async flush for sink {name} failed: {e}");
+							// error state tracking is best-effort; pre-existing errors are not overwritten
+							_ = error_ref.set(format!("async flush for sink {name} failed: {e}", name = ws.name()));
+							break 'main;
 						}
 					} else if let Some((ws, update)) = op.get_log_update() {
 						if ws.disabled() {
@@ -308,11 +317,12 @@ impl AsyncHandler {
 						}
 
 						if let Err(e) = ws.log(&update) {
-							let name = ws.name().to_owned();
-							panic!("async log update {update:?} on sink {name} failed: {e}");
+							_ = error_ref.set(format!("async log update on sink {name} failed: {e}", name = ws.name()));
+							break 'main;
 						}
 					} else {
-						panic!("invalid async operation");
+						_ = error_ref.set("unhandled async operation".into());
+						break 'main;
 					}
 
 					// drop any lingering references in the async op - notably, Sink's.
@@ -376,6 +386,9 @@ impl AsyncHandler {
 				capacity = self.queue_capacity(),
 			);
 		};
+		if let Some(e) = self.error.get() {
+			panic!("AsyncHandler shut down with error state: {e}")
+		}
 
 		*actuator_lock = None;
 	}
@@ -400,15 +413,34 @@ impl AsyncHandler {
 		}
 	}
 
+	/// Wraps async queue operations with a state check - which may cause that operation
+	/// to become no-op, or panic.
 	#[inline]
-	fn panic_if_closed(&self) {
+	fn with_state_check<C>(&self, mut callback: C)
+	where
+		C: FnMut(),
+	{
+		if let Some(e) = self.error.get() {
+			// don't bother any ongoing panics
+			if thread::panicking() {
+				return;
+			}
+			panic!("attempted to push into AsyncHandler with error state: {e}")
+		}
+
 		if self.closed() {
+			if thread::panicking() {
+				return;
+			}
 			panic!(
 				"attempted to push into closed AsyncHandler with {len}/{capacity} elements",
 				len = self.queue_len(),
 				capacity = self.queue_capacity(),
 			);
 		}
+
+		callback();
+		self.wake_actuator();
 	}
 
 	#[inline]
@@ -420,15 +452,11 @@ impl AsyncHandler {
 	}
 
 	fn log(&self, sink: &WrappedSinkRef, update: &LogUpdate) {
-		self.panic_if_closed();
-		while !self.push_queue().push_log_update(sink, update) {}
-		self.wake_actuator();
+		self.with_state_check(|| while !self.push_queue().push_log_update(sink, update) {});
 	}
 
 	fn flush(&self, sink: &WrappedSinkRef) {
-		self.panic_if_closed();
-		while !self.push_queue().push_flush(sink) {}
-		self.wake_actuator();
+		self.with_state_check(|| while !self.push_queue().push_flush(sink) {});
 	}
 }
 
