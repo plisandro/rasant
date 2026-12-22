@@ -1,7 +1,7 @@
 use ntime::Timestamp;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, RwLock, TryLockError};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError};
 use std::sync::{Condvar, WaitTimeoutResult};
 use std::thread;
 
@@ -11,7 +11,7 @@ use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
 use crate::types::{CachePadded, WrappedSinkRef};
 
-static GLOBAL_ASYNC_HANDLER: LazyLock<AsyncHandler> = LazyLock::new(AsyncHandler::new);
+static GLOBAL_ASYNC_HANDLER: OnceLock<AsyncHandler> = OnceLock::new();
 
 // Encapsulates all supported asynchronous operations, so they can be reused without heap reallocs.
 pub struct AsyncSinkOp {
@@ -446,9 +446,7 @@ impl Drop for AsyncHandler {
 
 /// Returns the number of log operations queued for processing by the global async handler.
 pub fn len() -> usize {
-	// TODO: Fix me! LazyLock::get() is not compatible with the current MSRV 1.85.0
-	#[allow(clippy::incompatible_msrv)]
-	match LazyLock::get(&GLOBAL_ASYNC_HANDLER) {
+	match GLOBAL_ASYNC_HANDLER.get() {
 		None => 0,
 		Some(h) => h.queue_len(),
 	}
@@ -456,9 +454,7 @@ pub fn len() -> usize {
 
 /// Returns the current total operations capacity for the global async handler.
 pub fn capacity() -> usize {
-	// TODO: Fix me! LazyLock::get() is not compatible with the current MSRV 1.85.0
-	#[allow(clippy::incompatible_msrv)]
-	match LazyLock::get(&GLOBAL_ASYNC_HANDLER) {
+	match GLOBAL_ASYNC_HANDLER.get() {
 		None => 0,
 		Some(h) => h.queue_capacity(),
 	}
@@ -466,9 +462,7 @@ pub fn capacity() -> usize {
 
 /// Evaluates whether the global async handler is active.
 pub fn is_active() -> bool {
-	// TODO: Fix me! LazyLock::get() is not compatible with the current MSRV 1.85.0
-	#[allow(clippy::incompatible_msrv)]
-	match LazyLock::get(&GLOBAL_ASYNC_HANDLER) {
+	match GLOBAL_ASYNC_HANDLER.get() {
 		None => false,
 		Some(h) => h.is_active(),
 	}
@@ -476,30 +470,34 @@ pub fn is_active() -> bool {
 
 /// Returns the number of active loggers referencing the global async handler.
 pub fn refcount() -> usize {
-	// TODO: Fix me! LazyLock::get() is not compatible with the current MSRV 1.85.0
-	#[allow(clippy::incompatible_msrv)]
-	match LazyLock::get(&GLOBAL_ASYNC_HANDLER) {
+	match GLOBAL_ASYNC_HANDLER.get() {
 		None => 0,
 		Some(h) => h.refcount(),
 	}
 }
 
+/// Returns an initialized global [`AsyncHandler`] reference.
+#[inline(always)]
+fn spawn_handler() -> &'static AsyncHandler {
+	GLOBAL_ASYNC_HANDLER.get_or_init(AsyncHandler::new)
+}
+
 /// Increments the count of active loggers referencing the global async handler.
 pub fn inc_refcount() {
-	(*GLOBAL_ASYNC_HANDLER).inc_refcount()
+	spawn_handler().inc_refcount()
 }
 
 /// Decrements the count of active loggers referencing the global async handler.
 pub fn dec_refcount() {
-	(*GLOBAL_ASYNC_HANDLER).dec_refcount()
+	spawn_handler().dec_refcount()
 }
 
 /// Queues a log operation for the async handler.
 pub fn log(sink: &WrappedSinkRef, update: &LogUpdate) {
-	(*GLOBAL_ASYNC_HANDLER).log(sink, update)
+	spawn_handler().log(sink, update)
 }
 
 /// Queues a sink flush operation for the async handler.
 pub fn flush(sink: &WrappedSinkRef) {
-	(*GLOBAL_ASYNC_HANDLER).flush(sink)
+	spawn_handler().flush(sink)
 }
