@@ -10,9 +10,7 @@ use crate::console::Color;
 /// but not [`Level::Debug`].
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum Level {
-	/// Used for tracing code execution path; updates at this level get additional built-in
-	/// attributes such as logger ID, caller filename and line number. Rasant will also
-	/// log trace updates for some operations, such as sink additions and log level changes.
+	/// Used for tracing code execution paths.
 	Trace = 0,
 	/// Messages useful for debugging and troubleshooting.
 	Debug = 1,
@@ -25,6 +23,7 @@ pub enum Level {
 	/// Application-wide errors from which recovery is impossible.
 	Fatal = 5,
 	/// Similar to [`Level::Fatal`], but the application panics right after logging the update.
+	/// Panic log updates get additional built-in attributes such as caller filename and line number.
 	Panic = 6,
 }
 

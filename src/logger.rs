@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::attributes;
 use crate::attributes::Value;
-use crate::constant::{ATTRIBUTE_KEY_ERROR, ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
+use crate::constant::{ATTRIBUTE_KEY_DETAIL_FILENAME, ATTRIBUTE_KEY_DETAIL_LINE, ATTRIBUTE_KEY_ERROR, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
 use crate::filter::Filter;
 use crate::format;
 use crate::level::Level;
@@ -26,6 +26,7 @@ pub struct Logger {
 	enabled: bool,
 	depth: LogDepth,
 	level: Level,
+	detail_level: Option<Level>,
 	is_async: bool,
 	attributes: attributes::Map,
 	sinks: Vec<WrappedSinkRef>,
@@ -49,6 +50,7 @@ impl<'i> Logger {
 			enabled: true,
 			depth: 0,
 			level: Level::Warning,
+			detail_level: None,
 			is_async: false,
 			attributes: attributes::Map::new(),
 			sinks: Vec::with_capacity(DEFAULT_CAPACITY),
@@ -87,20 +89,48 @@ impl<'i> Logger {
 		&self.level
 	}
 
-	/// Sets log [`Level`] for this [`Logger`] instance. Log updates below the
-	/// given [`Level`] are ignored.
+	/// Returns the detail log [`Level`] for this [`Logger`] instance, if any.
+	pub fn detail_level(&self) -> &Option<Level> {
+		&self.detail_level
+	}
+
+	/// Sets the log [`Level`] for this [`Logger`] instance.
+	///
+	/// Log updates below the given [`Level`] are ignored.
 	pub fn set_level(&mut self, level: Level) -> &mut Self {
-		if self.has_sinks() {
-			self.trace_with("log level updated", [("name", Value::from(&level)), ("old_level", Value::from(&self.level))]);
+		if self.has_sinks() && self.level != level {
+			self.trace_with("log level updated", [("new_level", level.into()), ("old_level", self.level.into())]);
 		}
 		self.level = level;
 
 		self
 	}
 
-	/// Makes this [`Logger`] write all [`Level`]s, by setting the log level to minimum ([`Level::Trace`]).
+	/// Sets an optional detail log [`Level`] for this [`Logger`] instance.
+	///
+	/// Log updates at this [`Level`], or lower, get additional detail attributes
+	/// such as source file name + line.
+	pub fn set_detail_level(&mut self, level: Option<Level>) -> &mut Self {
+		if self.has_sinks() && self.detail_level != level {
+			self.trace_with("detail log level updated", [("new_detail_level", level.into()), ("old_detail_level", self.detail_level.into())]);
+		}
+		self.detail_level = level;
+
+		self
+	}
+
+	/// Makes this [`Logger`] write all [`Level`]s, by setting the log level
+	/// to minimum ([`Level::Trace`]).
 	pub fn set_all_levels(&mut self) -> &mut Self {
 		self.set_level(Level::Trace);
+
+		self
+	}
+
+	/// Makes this [`Logger`] log all [`Level`]s with detail attributes, by setting
+	/// the detail log level to maximum ([`Level::Panic`]).
+	pub fn set_detail_all_levels(&mut self) -> &mut Self {
+		self.set_detail_level(Some(Level::Panic));
 
 		self
 	}
@@ -359,12 +389,14 @@ impl<'i> Logger {
 		// resolve attributes, expanding them if necessary
 		let attrs_1 = attrs_1.as_ref();
 		let attrs_2 = attrs_2.as_ref();
-		match attrs_1.is_empty() && attrs_2.is_empty() && level != Level::Trace && level != Level::Panic {
-			true => {
+		let with_details = self.detail_level.is_some_and(|dl| dl.includes(&level)) || level == Level::Panic;
+		match !attrs_1.is_empty() || !attrs_2.is_empty() || with_details {
+			false => {
+				// no argument expansion required
 				let update = LogUpdate::from((&when, level, self.depth, msg, &self.attributes));
 				do_log(&update, &mut sinks_disabled, &mut filters_disabled);
 			}
-			false => match self.tmp_attributes.try_borrow_mut() {
+			true => match self.tmp_attributes.try_borrow_mut() {
 				Err(e) => panic!("failed to aqcquire temporary attributes::Map: {e}"),
 				Ok(mut tmp_attrs) => {
 					// straight up copying and extending ephemeral attributes is the most efficient
@@ -373,13 +405,9 @@ impl<'i> Logger {
 					attrs_1.iter().for_each(|(k, v)| tmp_attrs.insert_ref_ephemeral(k, v));
 					attrs_2.iter().for_each(|(k, v)| tmp_attrs.insert_ref_ephemeral(k, v));
 
-					if level == Level::Trace {
-						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, loc.file().into());
-						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, loc.line().into());
-					}
-					if level == Level::Panic {
-						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_FILENAME, loc.file().into());
-						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_TRACE_LINE, loc.line().into());
+					if with_details {
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_DETAIL_FILENAME, loc.file().into());
+						tmp_attrs.insert_ephemeral(ATTRIBUTE_KEY_DETAIL_LINE, loc.line().into());
 					}
 
 					let update = LogUpdate::from((&when, level, self.depth, msg, &*tmp_attrs));
@@ -479,14 +507,14 @@ impl<'i> Logger {
 		self.log_expanded(level, msg, attrs, [], panic::Location::caller())
 	}
 
-	/// Logs a [`Level::Trace`] message, with no user-provided attributes, and the caller's filename and line number annotated as attributes.
+	/// Logs a [`Level::Trace`] message, with no additional attributes.
 	#[inline]
 	#[track_caller]
 	pub fn trace(&self, msg: &'i str) -> &Self {
 		self.log_expanded(Level::Trace, msg, [], [], panic::Location::caller())
 	}
 
-	/// Logs a [`Level::Trace`] message, with additional attribute [`Value`]s. Caller's filename and line are also annotated as attributes.
+	/// Logs a [`Level::Trace`] message, with additional attribute [`Value`]s.
 	#[inline]
 	#[track_caller]
 	pub fn trace_with(&self, msg: &'i str, attrs: impl AsRef<[(&'i str, Value<'i>)]>) -> &Self {
@@ -627,6 +655,7 @@ impl Clone for Logger {
 			enabled: self.enabled,
 			depth: self.depth + 1,
 			level: self.level,
+			detail_level: self.detail_level,
 			// is_async state is modified via set_async()
 			is_async: false,
 			attributes: self.attributes.clone(),
@@ -797,35 +826,86 @@ mod attribute_handling {
 	}
 
 	#[test]
-	fn trace_attributes() {
-		let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
-			mock_time: true,
-			mock_trace: true,
-			formatter_cfg: format::FormatterConfig {
-				time_format: ntime::Format::DateTime(ntime::Timezone::Utc, ntime::Precision::Milliseconds),
-				delimiter: vec![b'\n'],
-				..format::FormatterConfig::default()
-			},
-			..sink::memory::MemoryConfig::default()
-		});
+	fn detail_attributes() {
+		for (detail_level, want) in [
+			(
+				None,
+				"2026-03-04 15:10:15.000 [TRA] trace log lalala=123\n\
+				2026-03-04 15:10:16.234 [DBG] debug log lalala=123\n\
+				2026-03-04 15:10:17.468 [INF] info log lalala=123\n\
+				2026-03-04 15:10:18.702 [WRN] warning log lalala=123",
+			),
+			(
+				Some(Level::Trace),
+				"2026-03-04 15:10:15.000 [TRA] detail log level updated new_detail_level=\"trace\" old_detail_level=<none>\n\
+				2026-03-04 15:10:16.234 [TRA] trace log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=567\n\
+				2026-03-04 15:10:17.468 [DBG] debug log lalala=123\n\
+				2026-03-04 15:10:18.702 [INF] info log lalala=123\n\
+				2026-03-04 15:10:19.936 [WRN] warning log lalala=123",
+			),
+			(
+				Some(Level::Debug),
+				"2026-03-04 15:10:15.000 [TRA] detail log level updated new_detail_level=\"debug\" old_detail_level=<none>\n\
+				2026-03-04 15:10:16.234 [TRA] trace log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=567\n\
+				2026-03-04 15:10:17.468 [DBG] debug log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=577\n\
+				2026-03-04 15:10:18.702 [INF] info log lalala=123\n\
+				2026-03-04 15:10:19.936 [WRN] warning log lalala=123",
+			),
+			(
+				Some(Level::Info),
+				"2026-03-04 15:10:15.000 [TRA] detail log level updated new_detail_level=\"info\" old_detail_level=<none>\n\
+				2026-03-04 15:10:16.234 [TRA] trace log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=567\n\
+				2026-03-04 15:10:17.468 [DBG] debug log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=577\n\
+				2026-03-04 15:10:18.702 [INF] info log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=587\n\
+				2026-03-04 15:10:19.936 [WRN] warning log lalala=123",
+			),
+			(
+				Some(Level::Warning),
+				"2026-03-04 15:10:15.000 [TRA] detail log level updated new_detail_level=\"warning\" old_detail_level=<none>\n\
+				2026-03-04 15:10:16.234 [TRA] trace log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=567\n\
+				2026-03-04 15:10:17.468 [DBG] debug log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=577\n\
+				2026-03-04 15:10:18.702 [INF] info log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=587\n\
+				2026-03-04 15:10:19.936 [WRN] warning log lalala=123 caller_filename=\"src/some_file.rs\" caller_line=597",
+			),
+		] {
+			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
+				mock_time: true,
+				mock_details: true,
+				formatter_cfg: format::FormatterConfig {
+					time_format: ntime::Format::DateTime(ntime::Timezone::Utc, ntime::Precision::Milliseconds),
+					delimiter: vec![b'\n'],
+					..format::FormatterConfig::default()
+				},
+				..sink::memory::MemoryConfig::default()
+			});
 
-		let mem_sink_output = mem_sink.output();
+			let mem_sink_output = mem_sink.output();
 
-		let got: String;
-		{
-			let mut log = Logger::new();
-			log.add_sink(mem_sink).set_level(Level::Trace);
-			log.set("lalala", 123);
+			let got: String;
+			{
+				let mut log = Logger::new();
+				log.add_sink(mem_sink);
+				log.set_all_levels().set_detail_level(detail_level);
+				log.set("lalala", 123);
 
-			log.info("root test info").trace("root test trace").debug("root test debug");
+				log.trace("trace log").debug("debug log").info("info log").warn("warning log");
 
-			got = mem_sink_output.as_string();
+				got = mem_sink_output.as_string();
+			}
+
+			assert_eq!(got, want, "detail level = {detail_level:?}");
 		}
+	}
 
-		let want = "2026-03-04 15:10:15.000 [INF] root test info lalala=123
-2026-03-04 15:10:16.234 [TRA] root test trace lalala=123 caller_filename=\"src/some_file.rs\" caller_line=567
-2026-03-04 15:10:17.468 [DBG] root test debug lalala=123";
-		assert_eq!(got, want);
+	#[test]
+	// TODO: Windows imposes a different filename format in caller_filename; figure out a clean solution for these.
+	#[cfg(not(target_env = "msvc"))]
+	// note the output check deliberately ignores non-deterministic details such as timestamp and caller line.
+	#[should_panic(expected = "[PNC] oh no string=\"lala\" caller_filename=\"src/logger.rs\" caller_line=")]
+	fn panic_detail_attributes() {
+		let mut log = Logger::new();
+		log.add_sink(sink::black_hole::default());
+		log.panic_with("oh no", [("string", "lala".into())]);
 	}
 }
 
@@ -994,7 +1074,6 @@ mod sinks {
 	}
 
 	#[test]
-	// TODO: Windows imposes a different filename format in caller_filename; figure out a clean solution for these.
 	#[cfg(not(target_env = "msvc"))]
 	fn broken_sink_non_panic() {
 		for (policy, level, want_out) in &[
@@ -1003,8 +1082,8 @@ mod sinks {
 			(
 				SinkFailurePolicy::Disable,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=185\n\
-				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=185\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2\n\
 				2026-03-04 15:10:17.468 [TRA] log sink disabled error=\"MockSink is broken\" name=\"dummy test sink\" failure_policy=\"disable\" total_sinks=2\n\
 				2026-03-04 15:10:18.702 [INF] testing 123",
 			),
@@ -1012,8 +1091,8 @@ mod sinks {
 			(
 				SinkFailurePolicy::Ignore,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=185\n\
-				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"ignore\" total_sinks=2 caller_filename=\"src/logger.rs\" caller_line=185\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+				2026-03-04 15:10:16.234 [TRA] added new log sink name=\"dummy test sink\" failure_policy=\"ignore\" total_sinks=2\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 		] {
@@ -1084,8 +1163,6 @@ mod filters {
 	}
 
 	#[test]
-	// TODO: Windows imposes a different filename format in caller_filename; figure out a clean solution for these.
-	#[cfg(not(target_env = "msvc"))]
 	fn broken_filter_non_panic() {
 		for (policy, level, want_out) in &[
 			// FilterFailurePolicy::Panic is tested by panic_filter_error()
@@ -1093,8 +1170,8 @@ mod filters {
 			(
 				FilterFailurePolicy::Disable,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=185\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=235\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1\n\
 				2026-03-04 15:10:17.468 [INF] testing 123\n\
 				2026-03-04 15:10:18.702 [TRA] log filter disabled error=\"MockFilter is broken\" name=\"dummy test filter\" failure_policy=\"disable\" total_filters=1",
 			),
@@ -1102,16 +1179,16 @@ mod filters {
 			(
 				FilterFailurePolicy::Pass,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=185\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=235\n\
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"pass\" total_filters=1\n\
 				2026-03-04 15:10:17.468 [INF] testing 123",
 			),
 			(FilterFailurePolicy::Skip, Level::Info, ""),
 			(
 				FilterFailurePolicy::Skip,
 				Level::Trace,
-				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/logger.rs\" caller_line=185\n\
-				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1 caller_filename=\"src/logger.rs\" caller_line=235",
+				"2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+				2026-03-04 15:10:16.234 [TRA] added new log filter name=\"dummy test filter\" failure_policy=\"skip\" total_filters=1",
 			),
 		] {
 			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {

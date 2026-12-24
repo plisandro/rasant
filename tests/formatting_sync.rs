@@ -109,7 +109,6 @@ fn sync_output() {
 		{
 			let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
 				mock_time: true,
-				mock_trace: true,
 				formatter_cfg: FormatterConfig {
 					format: tc.out_format,
 					time_format: tc.time_format,
@@ -120,7 +119,8 @@ fn sync_output() {
 			let mem_sink_output = mem_sink.output();
 
 			let mut log = rasant::Logger::new();
-			log.add_sink(mem_sink).set_level(Level::Info);
+			log.add_sink(mem_sink);
+			log.set_level(Level::Info);
 
 			log.info("root test info").warn("root test warn").debug("root test debug");
 
@@ -143,7 +143,6 @@ fn sync_output() {
 fn sync_trace() {
 	let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
 		mock_time: true,
-		mock_trace: true,
 		..sink::memory::MemoryConfig::default()
 	});
 	let mem_sink_output = mem_sink.output();
@@ -158,19 +157,61 @@ fn sync_trace() {
 		nlog.set("number", 1);
 		nlog.info("first test info")
 			.warn("first test warn")
+			.trace("a random trace")
 			.debug("first test debug")
 			.error(Error::new(ErrorKind::NotFound, "oh no"), "something failed");
 	}
 
 	let got = mem_sink_output.as_string();
-	let want = "2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1 caller_filename=\"src/some_file.rs\" caller_line=567\n\
-	            2026-03-04 15:10:16.234 [INF] root test info\n\
-				2026-03-04 15:10:17.468 [WRN] root test warn\n\
-				2026-03-04 15:10:18.702 [DBG] root test debug\n\
-				2026-03-04 15:10:19.936 [INF] first test info number=1\n\
-				2026-03-04 15:10:21.170 [WRN] first test warn number=1\n\
-				2026-03-04 15:10:22.404 [DBG] first test debug number=1\n\
-				2026-03-04 15:10:23.638 [ERR] something failed error=\"oh no\" number=1";
+	let want = "2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+	    2026-03-04 15:10:16.234 [INF] root test info\n\
+		2026-03-04 15:10:17.468 [WRN] root test warn\n\
+		2026-03-04 15:10:18.702 [DBG] root test debug\n\
+		2026-03-04 15:10:19.936 [INF] first test info number=1\n\
+		2026-03-04 15:10:21.170 [WRN] first test warn number=1\n\
+		2026-03-04 15:10:22.404 [TRA] a random trace number=1\n\
+		2026-03-04 15:10:23.638 [DBG] first test debug number=1\n\
+		2026-03-04 15:10:24.872 [ERR] something failed error=\"oh no\" number=1";
+
+	assert_eq!(got, want);
+}
+
+#[test]
+fn sync_trace_details() {
+	let mem_sink = sink::memory::Memory::new(sink::memory::MemoryConfig {
+		mock_time: true,
+		mock_details: true,
+		..sink::memory::MemoryConfig::default()
+	});
+	let mem_sink_output = mem_sink.output();
+
+	{
+		let mut log = rasant::Logger::new();
+		log.set_level(Level::Trace).add_sink(mem_sink);
+		log.set_detail_level(Some(Level::Trace));
+
+		log.info("root test info").warn("root test warn").debug("root test debug");
+
+		let mut nlog = log.clone();
+		nlog.set("number", 1);
+		nlog.info("first test info")
+			.warn("first test warn")
+			.trace("a random trace")
+			.debug("first test debug")
+			.error(Error::new(ErrorKind::NotFound, "oh no"), "something failed");
+	}
+
+	let got = mem_sink_output.as_string();
+	let want = "2026-03-04 15:10:15.000 [TRA] added new log sink name=\"default log sink\" failure_policy=\"panic\" total_sinks=1\n\
+	    2026-03-04 15:10:16.234 [TRA] detail log level updated new_detail_level=\"trace\" old_detail_level=<none>\n\
+		2026-03-04 15:10:17.468 [INF] root test info\n\
+		2026-03-04 15:10:18.702 [WRN] root test warn\n\
+		2026-03-04 15:10:19.936 [DBG] root test debug\n\
+		2026-03-04 15:10:21.170 [INF] first test info number=1\n\
+		2026-03-04 15:10:22.404 [WRN] first test warn number=1\n\
+		2026-03-04 15:10:23.638 [TRA] a random trace number=1 caller_filename=\"src/some_file.rs\" caller_line=567\n\
+		2026-03-04 15:10:24.872 [DBG] first test debug number=1\n\
+		2026-03-04 15:10:26.106 [ERR] something failed error=\"oh no\" number=1";
 
 	assert_eq!(got, want);
 }

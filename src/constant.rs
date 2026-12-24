@@ -59,10 +59,10 @@ pub const ATTRIBUTE_KEY_TIME: &str = "time";
 /// Attribute key for numeric timestamps;
 pub const ATTRIBUTE_KEY_TIMESTAMP: &str = "timestamp";
 
-/// Attribute key for caller filename traces on log updates.
-pub const ATTRIBUTE_KEY_TRACE_FILENAME: &str = "caller_filename";
-/// Attribute key for caller line traces on log updates.
-pub const ATTRIBUTE_KEY_TRACE_LINE: &str = "caller_line";
+/// Attribute key for caller filename log on updates with details.
+pub const ATTRIBUTE_KEY_DETAIL_FILENAME: &str = "caller_filename";
+/// Attribute key for caller line on log updates with details.
+pub const ATTRIBUTE_KEY_DETAIL_LINE: &str = "caller_line";
 
 /// Restricted attribute keys; these cannot be set by end users.
 pub const ATTRIBUTE_KEYS_RESTRICTED: [&str; 3] = [ATTRIBUTE_KEY_LEVEL, ATTRIBUTE_KEY_TIME, ATTRIBUTE_KEY_TIMESTAMP];

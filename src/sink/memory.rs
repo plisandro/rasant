@@ -8,8 +8,9 @@
 //!
 //!   - If `mock_time` is `true`, time is pinned to a fixed start value, and
 //!     increases monolithically with every log write.
-//!   - If `mock_logger_id` is `true`, the `logger_id` attribute is pinned to a
-//!     fixed start value, and  increases monolithically with every log write.
+//!   - If `mock_details` is `true`, detail attribute `caller_filename` is
+//!     pinned to a fixed value, while `caller_line` increases monolithically
+//!     with every detail log write.
 //!
 //! Output is encapsulated in [`MemoryOutput`] instances, which supports casting
 //! to common types such as [`String`].
@@ -21,7 +22,7 @@ use ntime;
 use std::sync::{Arc, Mutex};
 
 use crate::attributes;
-use crate::constant::{ATTRIBUTE_KEY_TRACE_FILENAME, ATTRIBUTE_KEY_TRACE_LINE};
+use crate::constant::{ATTRIBUTE_KEY_DETAIL_FILENAME, ATTRIBUTE_KEY_DETAIL_LINE};
 use crate::format;
 use crate::log_update::LogUpdate;
 use crate::sink::{Sink, SinkResult};
@@ -35,8 +36,8 @@ pub struct MemoryConfig {
 	pub formatter_cfg: format::FormatterConfig,
 	/// Whether to mock log update times.
 	pub mock_time: bool,
-	/// Whether to mock trace information, if present.
-	pub mock_trace: bool,
+	/// Whether to mock detail attributes, if present.
+	pub mock_details: bool,
 }
 
 /// Container for [`Memory`] [sink][crate::sink] output, intended to inspect
@@ -72,7 +73,7 @@ impl Default for MemoryConfig {
 				..format::FormatterConfig::default()
 			},
 			mock_time: false,
-			mock_trace: false,
+			mock_details: false,
 		}
 	}
 }
@@ -84,8 +85,8 @@ pub struct Memory {
 	buf: Arc<Mutex<MemWriter>>,
 	frozen_now: Option<ntime::Timestamp>,
 	frozen_now_tick: Option<ntime::Duration>,
-	frozen_trace_filename: Option<&'static str>,
-	frozen_trace_line: Option<u64>,
+	frozen_detail_filename: Option<&'static str>,
+	frozen_detail_line: Option<u64>,
 	mock_attributes: attributes::Map,
 }
 
@@ -105,8 +106,8 @@ impl Memory {
 				None
 			},
 			frozen_now_tick: if conf.mock_time { Some(ntime::Duration::from_millis(1234)) } else { None },
-			frozen_trace_filename: if conf.mock_trace { Some("src/some_file.rs") } else { None },
-			frozen_trace_line: if conf.mock_trace { Some(567) } else { None },
+			frozen_detail_filename: if conf.mock_details { Some("src/some_file.rs") } else { None },
+			frozen_detail_line: if conf.mock_details { Some(567) } else { None },
 			mock_attributes: attributes::Map::new(),
 		}
 	}
@@ -123,7 +124,7 @@ impl Memory {
 
 	#[inline]
 	fn has_mocks(&self) -> bool {
-		self.frozen_now.is_some() || self.frozen_trace_filename.is_some() || self.frozen_trace_line.is_some()
+		self.frozen_now.is_some() || self.frozen_detail_filename.is_some() || self.frozen_detail_line.is_some()
 	}
 }
 
@@ -148,17 +149,17 @@ impl Sink for Memory {
 				None => *update.when(),
 			};
 
-			if let Some(filename) = self.frozen_trace_filename {
-				// mock trace filename
-				if self.mock_attributes.has(ATTRIBUTE_KEY_TRACE_FILENAME) {
-					self.mock_attributes.insert(ATTRIBUTE_KEY_TRACE_FILENAME, attributes::Value::from(filename));
+			if let Some(filename) = self.frozen_detail_filename {
+				// mock detail filename
+				if self.mock_attributes.has(ATTRIBUTE_KEY_DETAIL_FILENAME) {
+					self.mock_attributes.insert(ATTRIBUTE_KEY_DETAIL_FILENAME, attributes::Value::from(filename));
 				};
 			}
-			if let Some(line) = self.frozen_trace_line {
-				// mock trace filename
-				if self.mock_attributes.has(ATTRIBUTE_KEY_TRACE_LINE) {
-					self.mock_attributes.insert(ATTRIBUTE_KEY_TRACE_LINE, attributes::Value::from(line));
-					self.frozen_trace_line = Some(line + 10);
+			if let Some(line) = self.frozen_detail_line {
+				// mock detail file line
+				if self.mock_attributes.has(ATTRIBUTE_KEY_DETAIL_LINE) {
+					self.mock_attributes.insert(ATTRIBUTE_KEY_DETAIL_LINE, attributes::Value::from(line));
+					self.frozen_detail_line = Some(line + 10);
 				};
 			}
 
