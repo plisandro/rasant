@@ -23,7 +23,7 @@ pub enum MetadataField {
 
 /// Attribute metadata implementation.
 pub trait MetadataImpl {
-	/// Resolves base [`Metadata`] for a given attribute key, as [`&str].
+	/// Resolves base [`Metadata`] for a given attribute key, as [`&str`].
 	fn from_key(key: &str) -> Self;
 	/// Evaluates whether a [`MetadataField`] is set or not.
 	fn get(&self, field: MetadataField) -> bool;
@@ -55,10 +55,12 @@ impl MetadataImpl for Metadata {
 		res
 	}
 
+	#[inline]
 	fn get(&self, field: MetadataField) -> bool {
 		self & (field as Metadata) != 0
 	}
 
+	#[inline]
 	fn set(&mut self, field: MetadataField, value: bool) {
 		match value {
 			true => *self |= field as Metadata,
@@ -74,12 +76,12 @@ pub struct Map {
 	string_pool: String,
 	/// Indices for every string in the pool: [start, end)
 	string_idxs: Vec<(usize, usize)>,
-	/// Name string index and metadata for all keys.
-	keys: Vec<(usize, Metadata)>,
+	/// Name string indexes and metadata for all keys: [start, end) + [`Metadata`]
+	key_idxs: Vec<(usize, usize, Metadata)>,
 	/// A container for all Scalars used by Values in this store.
 	scalar_pool: Vec<Scalar>,
 	/// Indexes for 1st and 2nd set of Scalar's associated with each key, as [1_start, end), [2_start, 2_end)
-	/// (0.0) indicates no 2nd set present.
+	/// (0, 0) indicates no 2nd set present.
 	scalar_idxs: Vec<(usize, usize, usize, usize)>,
 }
 
@@ -95,7 +97,7 @@ impl Map {
 		Self {
 			string_pool: String::with_capacity(DEFAULT_CAPACITY),
 			string_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
-			keys: Vec::with_capacity(DEFAULT_CAPACITY),
+			key_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
 			scalar_pool: Vec::with_capacity(DEFAULT_CAPACITY),
 			scalar_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
 		}
@@ -105,7 +107,7 @@ impl Map {
 	pub fn clear(&mut self) {
 		self.string_pool.clear();
 		self.string_idxs.clear();
-		self.keys.clear();
+		self.key_idxs.clear();
 		self.scalar_pool.clear();
 		self.scalar_idxs.clear();
 	}
@@ -114,14 +116,14 @@ impl Map {
 	pub fn copy_from(&mut self, other: &Self) {
 		self.string_pool.clear();
 		self.string_idxs.clear();
-		self.keys.clear();
+		self.key_idxs.clear();
 		self.scalar_pool.clear();
 		self.scalar_idxs.clear();
 
 		if !other.is_empty() {
 			self.string_pool.push_str(&other.string_pool);
 			self.string_idxs.extend(&other.string_idxs);
-			self.keys.extend(&other.keys);
+			self.key_idxs.extend(&other.key_idxs);
 			// iterating over scalar_pool yields &Clone instead of Clone >:(
 			self.scalar_pool.extend_from_slice(&other.scalar_pool);
 			self.scalar_idxs.extend(&other.scalar_idxs);
@@ -129,14 +131,15 @@ impl Map {
 	}
 
 	/// Returns the number of attributes in the [`Map`].
+	#[inline(always)]
 	pub fn len(&self) -> usize {
-		self.keys.len()
+		self.key_idxs.len()
 	}
 
-	#[inline]
+	#[inline(always)]
 	/// Evaluates whether the [`Map`] has any attributes defined.
 	pub fn is_empty(&self) -> bool {
-		self.keys.is_empty()
+		self.key_idxs.is_empty()
 	}
 
 	#[cfg(test)]
@@ -165,13 +168,10 @@ impl Map {
 	// for key strings (relatively short, and small in number), a linear
 	// search turns out to be the most efficient way to seek.
 	fn idx_by_key(&self, key: &str) -> Option<usize> {
-		let key_size = key.len();
-		for i in 0..self.keys.len() {
-			let (key_start, key_end) = self.string_idxs[self.keys[i].0];
-			if (key_end - key_start) != key_size {
-				continue;
-			}
-			if key == &self.string_pool[key_start..key_end] {
+		// attribute keys are ASCII strings, so we optimize away Unicode handling
+		let pool = self.string_pool.as_bytes();
+		for (i, &(key_start, key_end, _)) in self.key_idxs.iter().enumerate() {
+			if key.as_bytes() == &pool[key_start..key_end] {
 				return Some(i);
 			}
 		}
@@ -179,22 +179,17 @@ impl Map {
 		None
 	}
 
-	fn key_by_idx(&self, idx: usize) -> Option<&str> {
-		match idx < self.keys.len() {
-			false => None,
-			true => {
-				let (start, end) = self.string_idxs[self.keys[idx].0];
-				Some(&self.string_pool[start..end])
-			}
-		}
+	fn key_by_idx(&self, idx: usize) -> &str {
+		let (start, end, _) = self.key_idxs[idx];
+		&self.string_pool[start..end]
 	}
 
 	fn meta_by_idx(&self, idx: usize) -> Metadata {
-		self.keys[idx].1
+		self.key_idxs[idx].2
 	}
 
 	fn set_meta_by_idx(&mut self, idx: usize, meta: Metadata) {
-		self.keys[idx].1 = meta
+		self.key_idxs[idx].2 = meta
 	}
 
 	fn value_by_idx(&self, idx: usize) -> Value<'_> {
@@ -212,7 +207,7 @@ impl Map {
 		self.idx_by_key(key).is_some()
 	}
 
-	fn string_pool_add(&mut self, s: &str) -> usize {
+	fn string_pool_add(&mut self, s: &str) -> (usize, usize, usize) {
 		let start = self.string_pool.len();
 		let end = start + s.len();
 		let idx = self.string_idxs.len();
@@ -220,7 +215,7 @@ impl Map {
 		self.string_pool.push_str(s);
 		self.string_idxs.push((start, end));
 
-		idx
+		(start, end, idx)
 	}
 
 	fn string_pool_remove(&mut self, del_idx: usize) {
@@ -238,9 +233,10 @@ impl Map {
 		});
 
 		// ...and all items referring to strings by idx.
-		self.keys.iter_mut().for_each(|(idx, _)| {
-			if *idx > 0 && *idx >= del_idx {
-				*idx -= 1;
+		self.key_idxs.iter_mut().for_each(|(start, end, _)| {
+			if *start >= del_size && *start >= del_start {
+				*start -= del_size;
+				*end -= del_size;
 			}
 		});
 		self.scalar_pool.iter_mut().for_each(|mut v| {
@@ -254,7 +250,7 @@ impl Map {
 
 	fn scalar_convert_to_pooled(&mut self, sc: &Scalar) -> Scalar {
 		if let Scalar::String(s) = sc {
-			let idx = self.string_pool_add(s);
+			let (_, _, idx) = self.string_pool_add(s);
 			return Scalar::StringIndex(idx);
 		}
 
@@ -365,6 +361,7 @@ impl Map {
 	}
 
 	/// Returns a [`Map`] [`Value`] and its [`Metadata`], by key.
+	#[inline]
 	pub fn get(&self, key: &str) -> Option<(Value<'_>, Metadata)> {
 		match self.idx_by_key(key) {
 			Some(i) => {
@@ -376,6 +373,7 @@ impl Map {
 	}
 
 	/// Returns a [`Map`] [`Value`], by key.
+	#[inline]
 	pub fn get_value(&self, key: &str) -> Option<Value<'_>> {
 		self.idx_by_key(key).map(|i| self.value_by_idx(i))
 	}
@@ -384,7 +382,7 @@ impl Map {
 		if key.is_empty() {
 			panic!("empty log attribute key {{\"\" -> {val:?}}}");
 		}
-		if key.chars().any(|c| c.is_whitespace() || !c.is_ascii()) {
+		if key.bytes().any(|b| b.is_ascii_control() || b.is_ascii_whitespace() || !b.is_ascii()) {
 			panic!("invalid log attribute key {{\"{key}\" -> {val:?}}}");
 		}
 
@@ -399,7 +397,7 @@ impl Map {
 			Value::List(ss) => (*ss, &[]),
 			Value::Map(keys, vals) => {
 				if keys.len() != vals.len() {
-					panic!("Map scalars mismatch for attribute key {{{key} -> {val:?}}}");
+					panic!("map scalars mismatch for attribute key {{{key} -> {val:?}}}");
 				}
 				// TODO: handling duplicate keys without a panic would be nice...
 				for i in 0..keys.len() {
@@ -407,7 +405,7 @@ impl Map {
 					for j in i + 1..keys.len() {
 						let key_j = &keys[j];
 						if key_i == key_j {
-							panic!("Duplicate key for Map {{{key_i} -> {val_i}}} vs {{{key_j} -> {val_j}}}", val_i = vals[i], val_j = vals[j]);
+							panic!("duplicate key for map {{{key_i} -> {val_i}}} vs {{{key_j} -> {val_j}}}", val_i = vals[i], val_j = vals[j]);
 						}
 					}
 				}
@@ -427,37 +425,41 @@ impl Map {
 		}
 
 		// insert new key
-		let key_idx = self.string_pool_add(key);
+		let (key_start, key_end, _) = self.string_pool_add(key);
 		match meta.get(MetadataField::Priority) {
 			true => {
 				// priority keys are inserted first
 				self.scalar_pool_add(true, ss_1, ss_2);
-				self.keys.insert(0, (key_idx, meta));
+				self.key_idxs.insert(0, (key_start, key_end, meta));
 			}
 			false => {
 				// insert new key last
 				self.scalar_pool_add(false, ss_1, ss_2);
-				self.keys.push((key_idx, meta));
+				self.key_idxs.push((key_start, key_end, meta));
 			}
 		}
 	}
 
 	/// Inserts a {key, [`Value`]} attribute pair into the [`Map`], by reference.
+	#[inline(always)]
 	pub fn insert_ref(&mut self, key: &str, val: &Value) {
 		self.set(key, val, false);
 	}
 
 	/// Inserts a {key, [`Value`]} attribute pair into the [`Map`].
+	#[inline(always)]
 	pub fn insert(&mut self, key: &str, val: Value) {
 		self.set(key, &val, false);
 	}
 
 	/// Inserts an ephemeral {key, [`Value`]} attribute pair into the [`Map`], by reference.
+	#[inline(always)]
 	pub fn insert_ref_ephemeral(&mut self, key: &str, val: &Value) {
 		self.set(key, val, true);
 	}
 
 	/// Inserts an ephemeral {key, [`Value`]} attribute pair into the [`Map`].
+	#[inline(always)]
 	pub fn insert_ephemeral(&mut self, key: &str, val: Value) {
 		self.set(key, &val, true);
 	}
@@ -465,7 +467,7 @@ impl Map {
 
 impl<'i> StringIndexContainer<'i> for Map {
 	fn str_by_idx(&'i self, idx: usize) -> &'i str {
-		if idx >= self.string_pool.len() {
+		if idx >= self.string_idxs.len() {
 			panic!("invalid pooled string #{idx} for Map");
 		}
 
@@ -492,15 +494,15 @@ impl<'i> Iterator for MapIter<'i> {
 	type Item = (&'i str, Value<'i>);
 
 	fn next(&mut self) -> Option<Self::Item> {
-		match self.map.key_by_idx(self.idx) {
-			None => None,
-			Some(key) => {
-				let val = self.map.value_by_idx(self.idx);
-				self.idx += 1;
-
-				Some((key, val))
-			}
+		if self.idx >= self.map.len() {
+			return None;
 		}
+
+		let key = self.map.key_by_idx(self.idx);
+		let val = self.map.value_by_idx(self.idx);
+
+		self.idx += 1;
+		Some((key, val))
 	}
 }
 
@@ -521,10 +523,14 @@ impl<'i> Iterator for MapKeyIter<'i> {
 	type Item = &'i str;
 
 	fn next(&mut self) -> Option<Self::Item> {
+		if self.idx >= self.map.len() {
+			return None;
+		}
+
 		let key = self.map.key_by_idx(self.idx);
 		self.idx += 1;
 
-		key
+		Some(key)
 	}
 }
 
@@ -545,17 +551,16 @@ impl<'i> Iterator for MapFullIter<'i> {
 	type Item = (&'i str, Value<'i>, Metadata);
 
 	fn next(&mut self) -> Option<Self::Item> {
-		match self.map.key_by_idx(self.idx) {
-			None => None,
-			Some(key) => {
-				// TODO: clean me up
-				let meta = self.map.keys[self.idx].1;
-				let val = self.map.value_by_idx(self.idx);
-				self.idx += 1;
-
-				Some((key, val, meta))
-			}
+		if self.idx >= self.map.len() {
+			return None;
 		}
+
+		let key = self.map.key_by_idx(self.idx);
+		let val = self.map.value_by_idx(self.idx);
+		let meta = self.map.meta_by_idx(self.idx);
+
+		self.idx += 1;
+		Some((key, val, meta))
 	}
 }
 
@@ -743,49 +748,55 @@ mod map {
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "empty log attribute key")]
 	fn insert_empty_key() {
 		Map::new().set("", &Value::from("oh no"), false);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "invalid log attribute key")]
 	fn insert_whitespaces_key() {
 		Map::new().set("no whitespace\tin\tkeys", &Value::from("please!"), true);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "invalid log attribute key")]
+	fn insert_ascii_control_code() {
+		Map::new().set("oh_no_\x0b", &Value::from(1234), false);
+	}
+
+	#[test]
+	#[should_panic(expected = "invalid log attribute key")]
 	fn insert_non_ascii() {
 		Map::new().set("como_estás", &Value::from(1234), false);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "invalid log attribute key")]
 	fn insert_unicode_key() {
 		Map::new().set("oh❤pretty!", &Value::from(5678), true);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "cannot use restricted log attribute key")]
 	fn insert_restricted_key() {
 		Map::new().set("level", &Value::from(55555), false);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "no scalars for attribute key")]
 	fn insert_empty_list() {
 		Map::new().set("a_key", &Value::from(&[]), true);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "no scalars for attribute key")]
 	fn invalid_empty_map() {
 		Map::new().set("wrong_map", &Value::from((&[], &[])), false);
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "map scalars mismatch for attribute key")]
 	fn insert_invalid_map() {
 		Map::new().set(
 			"wrong_map",
@@ -798,7 +809,7 @@ mod map {
 	}
 
 	#[test]
-	#[should_panic]
+	#[should_panic(expected = "duplicate key for map")]
 	fn insert_duplicate_key_map() {
 		Map::new().set(
 			"wrong_map",

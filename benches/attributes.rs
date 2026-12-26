@@ -96,3 +96,18 @@ fn key_overwrite<const N: usize>(bencher: Bencher) {
 		}
 	});
 }
+
+// Benchmark performance of attribut Maps copy.
+#[divan::bench(consts=COUNTS)]
+fn map_copy_from<const N: usize>(bencher: Bencher) {
+	let mut attrs = r::Map::new();
+	let mut target = r::Map::new();
+
+	for attr in build_attrs(N) {
+		attrs.insert(attr.0.as_str(), attr.1);
+	}
+
+	bencher.bench_local(|| {
+		target.copy_from(&attrs);
+	});
+}
