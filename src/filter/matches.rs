@@ -11,7 +11,7 @@ use std::cmp;
 use std::slice;
 use std::string;
 
-use crate::attributes::value::Value;
+use crate::attributes::map::MapValue;
 use crate::filter::{Filter, FilterResult};
 use crate::log_update::LogUpdate;
 
@@ -214,9 +214,9 @@ impl Filter for AttributeValue {
 			let mut found_has_not: bool = false;
 
 			let ss = match val {
-				Value::Scalar(ref s) => slice::from_ref(s),
-				Value::List(ss) => ss,
-				Value::Map(_, ss) => ss,
+				MapValue::Scalar(ref s) => slice::from_ref(s),
+				MapValue::List(ss) => ss,
+				MapValue::Map(_, ss) => ss,
 			};
 
 			for s in ss {
@@ -250,6 +250,7 @@ mod tests {
 	use super::*;
 	use ntime::Timestamp;
 
+	use crate::attributes::Value;
 	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;

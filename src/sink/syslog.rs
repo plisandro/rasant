@@ -34,11 +34,12 @@
 //!     Rasant log attributes are translated to syslog parameters with a
 //!     SD-ID `rasant@<attribute_index_number>`:
 //!
-//!       - [`Scalar`][Value::Scalar]s are encoded as string values, regardless of type.
-//!       - [`List`][Value::List]s have no native syslog representation, and encode as a single
-//!         string: `["val_1", "val_2", ... ]`.
-//!       - [`Map`][Value::Map]s have no native syslog representation, and encode as a single
-//!         string: `{"key_1": "val_1", "key_2": "val_2", ... }`.
+//!       - [`Scalar`][crate::attributes::Value::Scalar]s are encoded as
+//!         string values, regardless of type.
+//!       - [`List`][crate::attributes::Value::List]s have no native syslog
+//!         representation, and encode as a single string: `["val_1", "val_2", ... ]`.
+//!       - [`Map`][crate::attributes::Value::Map]s have no native syslog
+//!         representation, and encode as a single string: `{"key_1": "val_1", "key_2": "val_2", ... }`.
 //!   - [`SyslogFormat::Rfc5424Full`] is identical to [`SyslogFormat::Rfc5424`], but log
 //!     attributes are also serialized as text and appended to the log message.
 
@@ -49,8 +50,8 @@ use std::os::unix::net::UnixDatagram;
 
 use ntime;
 
-use crate::attributes::scalar::{Scalar, StringIndexContainer};
-use crate::attributes::value::Value;
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::{MapScalar, MapValue};
 #[cfg(unix)]
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
@@ -383,32 +384,30 @@ impl Syslog {
 		}
 	}
 
-	// Serializes a [Scalar] as text into the output buffer.
+	/// Serializes a [`MapScalar`] as text into the output buffer.
 	#[inline]
-	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
-			Scalar::None => out.str("<none>"),
-			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Utf8Escaped),
-			Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
-			Scalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
-			Scalar::Int(i) => out.dec_i64(i),
-			Scalar::LongInt(i) => out.hex_i128(i),
-			Scalar::Size(s) => out.hex_isize(s),
-			Scalar::Uint(u) => out.dec_u64(u),
-			Scalar::LongUint(u) => out.hex_u128(u),
-			Scalar::Usize(u) => out.hex_usize(u),
-			Scalar::Float(f) => out.dec_f64(f),
+			MapScalar::None => out.str("<none>"),
+			MapScalar::Bool(b) => out.bool(b),
+			MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::Int(i) => out.dec_i64(i),
+			MapScalar::LongInt(i) => out.hex_i128(i),
+			MapScalar::Size(s) => out.hex_isize(s),
+			MapScalar::Uint(u) => out.dec_u64(u),
+			MapScalar::LongUint(u) => out.hex_u128(u),
+			MapScalar::Usize(u) => out.hex_usize(u),
+			MapScalar::Float(f) => out.dec_f64(f),
 		}
 	}
 
-	// Serializes a [Value] as text into the output buffer.
+	/// Serializes a [`MapValue`] as text into the output buffer.
 	#[inline]
-	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &Value) {
-		match v {
-			Value::Scalar(s) => self.write_scalar(container, s),
-			Value::List(ss) => {
+	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
+		match val {
+			MapValue::Scalar(s) => self.write_scalar(container, s),
+			MapValue::List(ss) => {
 				self.buf.u8(b'[');
 				for i in 0..ss.len() {
 					if i != 0 {
@@ -418,7 +417,7 @@ impl Syslog {
 				}
 				self.buf.u8(b']');
 			}
-			Value::Map(mkeys, mvals) => {
+			MapValue::Map(mkeys, mvals) => {
 				self.buf.str("{");
 				for i in 0..mkeys.len() {
 					if i != 0 {
@@ -433,38 +432,36 @@ impl Syslog {
 		}
 	}
 
-	// Serializes a [Scalar] as text into the output buffer for RFC 5424 messages.
+	/// Serializes a [`MapScalar`] as text into the output buffer for RFC 5424 messages.
 	#[inline]
-	fn write_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+	fn write_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
 			// None's are serialized as empty strings.
-			Scalar::None => (),
-			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s) => out.str_escaped(s.as_str(), &Encoding::Utf8Rfc5424ParamValue),
-			Scalar::StringSlice(s) => out.str_escaped(s, &Encoding::Utf8Rfc5424ParamValue),
-			Scalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
-			Scalar::Int(i) => out.dec_i64(i),
-			Scalar::LongInt(i) => out.dec_i128(i),
-			Scalar::Size(s) => out.dec_isize(s),
-			Scalar::Uint(u) => out.dec_u64(u),
-			Scalar::LongUint(u) => out.dec_u128(u),
-			Scalar::Usize(u) => out.dec_usize(u),
-			Scalar::Float(f) => out.dec_f64(f),
+			MapScalar::None => (),
+			MapScalar::Bool(b) => out.bool(b),
+			MapScalar::String(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
+			MapScalar::Int(i) => out.dec_i64(i),
+			MapScalar::LongInt(i) => out.dec_i128(i),
+			MapScalar::Size(s) => out.dec_isize(s),
+			MapScalar::Uint(u) => out.dec_u64(u),
+			MapScalar::LongUint(u) => out.dec_u128(u),
+			MapScalar::Usize(u) => out.dec_usize(u),
+			MapScalar::Float(f) => out.dec_f64(f),
 		}
 	}
 
-	// Serializes a [Value] as text into the output buffer for RFC 5424 messages.
+	/// Serializes a [`MapValue`] as text into the output buffer for RFC 5424 messages.
 	#[inline]
-	fn write_value_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &Value) {
+	fn write_value_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &MapValue) {
 		match v {
-			Value::Scalar(s) => {
+			MapValue::Scalar(s) => {
 				// scalars are always encoded as strings: "scalar_value"
 				self.buf.double_quote();
 				self.write_scalar_5424(container, s);
 				self.buf.double_quote();
 			}
-			Value::List(ss) => {
+			MapValue::List(ss) => {
 				// lists are encoded as a single string: "[\"val_1\", \"val_2\", ... ]".
 				// note the escaping on the final bracket!
 				self.buf.str("\"[");
@@ -478,7 +475,7 @@ impl Syslog {
 				}
 				self.buf.str("\\]\"");
 			}
-			Value::Map(mkeys, mvals) => {
+			MapValue::Map(mkeys, mvals) => {
 				// maps are encoded as a single string: "{\"key_1\": \"val_1\", ... }"
 				self.buf.str("\"{");
 				for i in 0..mkeys.len() {
@@ -627,6 +624,7 @@ mod tests {
 	use std::str;
 
 	use crate::attributes::map::Map;
+	use crate::attributes::{Scalar, Value};
 	use crate::level::Level;
 	use crate::sink::Sink;
 

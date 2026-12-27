@@ -5,7 +5,7 @@ use std::panic;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::attributes::value::Value;
+use crate::attributes::Value;
 use crate::policy::SinkFailurePolicy;
 use crate::sink::{Sink, SinkError, SinkResult};
 use crate::types::CachePadded;

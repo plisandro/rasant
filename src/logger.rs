@@ -5,8 +5,8 @@ use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::attributes::Value;
 use crate::attributes::map::Map;
-use crate::attributes::value::Value;
 use crate::constant::{ATTRIBUTE_KEY_DETAIL_FILENAME, ATTRIBUTE_KEY_DETAIL_LINE, ATTRIBUTE_KEY_ERROR, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
 use crate::filter::Filter;
 use crate::format;
@@ -796,7 +796,7 @@ mod log_disabling {
 mod attribute_handling {
 	use super::*;
 
-	use crate::attributes::scalar::Scalar;
+	use crate::attributes::Scalar;
 	use crate::sink;
 
 	#[test]

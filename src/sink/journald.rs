@@ -4,10 +4,13 @@
 //! and sent to [systemd daemons](https://systemd.io/) via UNIX local sockets, with log attribute
 //! values converted to systemd journal structured fields:
 //!
-//!   - [Scalar][Value::Scalar]s are converted directly to field values.
-//!   - [List][Value::List]s are converted directly to repeated field values.
-//!   - [Map][Value::Map]s have no native representation in journal entries,
-//!     so they get converted into a repeated field of `{key: value}` entries.
+//!   - [Scalar][crate::attributes::Value::Scalar]s are converted directly
+//!     to field values.
+//!   - [List][crate::attributes::Value::List]s are converted directly to
+//!     repeated field values.
+//!   - [Map][crate::attributes::Value::Map]s have no native representation
+//!     in journal entries, so they get converted into a repeated field of
+//!     `{key: value}` entries.
 //!
 //! Log attributes can optionally also be serialized as text, alongside the journal
 //! message, via [`MessageFormat::WithAttributes`].
@@ -17,8 +20,8 @@
 
 use std::os::unix::net::UnixDatagram;
 
-use crate::attributes::scalar::{Scalar, StringIndexContainer};
-use crate::attributes::value::Value;
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::log_update::LogUpdate;
 use crate::sink::{Sink, SinkError, SinkResult};
@@ -98,76 +101,72 @@ impl Journald {
 		Ok(sink)
 	}
 
-	// serializes a [`Scalar`] as text into the write buffer.
+	/// Serializes a [`MapScalar`] as text into the write buffer.
 	#[inline]
-	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
-			Scalar::None => out.str("<none>"),
-			Scalar::Bool(b) => out.bool(b),
-			Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Utf8Escaped),
-			Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
-			Scalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
-			Scalar::Int(i) => out.dec_i64(i),
-			Scalar::LongInt(i) => out.hex_i128(i),
-			Scalar::Size(i) => out.hex_isize(i),
-			Scalar::Uint(u) => out.dec_u64(u),
-			Scalar::LongUint(u) => out.hex_u128(u),
-			Scalar::Usize(u) => out.hex_usize(u),
-			Scalar::Float(f) => out.dec_f64(f),
+			MapScalar::None => out.str("<none>"),
+			MapScalar::Bool(b) => out.bool(b),
+			MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::Int(i) => out.dec_i64(i),
+			MapScalar::LongInt(i) => out.hex_i128(i),
+			MapScalar::Size(i) => out.hex_isize(i),
+			MapScalar::Uint(u) => out.dec_u64(u),
+			MapScalar::LongUint(u) => out.hex_u128(u),
+			MapScalar::Usize(u) => out.hex_usize(u),
+			MapScalar::Float(f) => out.dec_f64(f),
 		}
 	}
 
-	// serializes a [`Scalar`] as value for a key/value journald entry, into the write buffer.
+	/// Serializes a [`MapScalar`] as value for a key/value journald entry, into the write buffer.
 	#[inline]
-	fn write_kv_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &Scalar) {
+	fn write_kv_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
-			Scalar::None => out.u8(b'='),
-			Scalar::Bool(b) => {
+			MapScalar::None => out.u8(b'='),
+			MapScalar::Bool(b) => {
 				out.u8(b'=');
 				out.bool(b);
 			}
-			Scalar::String(s) => out.str_escaped(s.as_str(), &Encoding::Utf8JournalDataValue),
-			Scalar::StringSlice(s) => out.str_escaped(s, &Encoding::Utf8JournalDataValue),
-			Scalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
-			Scalar::Int(i) => {
+			MapScalar::String(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
+			MapScalar::Int(i) => {
 				out.u8(b'=');
 				out.dec_i64(i);
 			}
-			Scalar::LongInt(i) => {
+			MapScalar::LongInt(i) => {
 				out.u8(b'=');
 				out.dec_i128(i);
 			}
-			Scalar::Size(i) => {
+			MapScalar::Size(i) => {
 				out.u8(b'=');
 				out.dec_isize(i);
 			}
-			Scalar::Uint(u) => {
+			MapScalar::Uint(u) => {
 				out.u8(b'=');
 				out.dec_u64(u);
 			}
-			Scalar::LongUint(u) => {
+			MapScalar::LongUint(u) => {
 				out.u8(b'=');
 				out.dec_u128(u);
 			}
-			Scalar::Usize(u) => {
+			MapScalar::Usize(u) => {
 				out.u8(b'=');
 				out.dec_usize(u);
 			}
-			Scalar::Float(f) => {
+			MapScalar::Float(f) => {
 				out.u8(b'=');
 				out.dec_f64(f)
 			}
 		}
 	}
 
-	// serializes a [`Value`] as text into the write buffer.
+	/// Serializes a [`MapValue`] as text into the write buffer.
 	#[inline]
-	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &Value) {
+	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
 		match val {
-			Value::Scalar(s) => self.write_scalar(container, s),
-			Value::List(ss) => {
+			MapValue::Scalar(s) => self.write_scalar(container, s),
+			MapValue::List(ss) => {
 				self.buf.u8(b'[');
 				for i in 0..ss.len() {
 					if i != 0 {
@@ -177,7 +176,7 @@ impl Journald {
 				}
 				self.buf.u8(b']');
 			}
-			Value::Map(mkeys, mvals) => {
+			MapValue::Map(mkeys, mvals) => {
 				self.buf.u8(b'{');
 				for i in 0..mkeys.len() {
 					if i != 0 {
@@ -192,17 +191,17 @@ impl Journald {
 		}
 	}
 
-	// serializes a [`&str`]/[`Value`] pair as a key/value journald entry, into the write buffer.
+	/// Serializes a [`&str`]/[`MapValue`] pair as a key/value journald entry, into the write buffer.
 	#[inline]
-	fn write_kv<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &Value) {
+	fn write_kv<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &MapValue) {
 		match val {
-			Value::Scalar(s) => {
+			MapValue::Scalar(s) => {
 				self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 				self.write_kv_scalar(container, s);
 				self.buf.newline();
 			}
 			// lists are represented as a repeated set of keys
-			Value::List(ss) => {
+			MapValue::List(ss) => {
 				for s in *ss {
 					self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 					self.write_kv_scalar(container, s);
@@ -210,7 +209,7 @@ impl Journald {
 				}
 			}
 			// maps are represented as a repeated set of keys with "{key: value}" content
-			Value::Map(mkeys, mvals) => {
+			MapValue::Map(mkeys, mvals) => {
 				for i in 0..mkeys.len() {
 					self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
 					self.buf.str("={");
@@ -315,6 +314,7 @@ mod tests {
 	use ntime::Timestamp;
 
 	use crate::attributes::map::Map;
+	use crate::attributes::{Scalar, Value};
 	use crate::level::Level;
 
 	#[test]

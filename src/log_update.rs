@@ -5,10 +5,9 @@
 
 use ntime::Timestamp;
 
-use crate::attributes::map::{Map, MapFullIter, MapIter, MapKeyIter};
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::{Map, MapFullIter, MapIter, MapKeyIter, MapValue};
 use crate::attributes::metadata::Metadata;
-use crate::attributes::scalar::StringIndexContainer;
-use crate::attributes::value::Value;
 use crate::level;
 
 /// [`Logger`][crate::logger::Logger] depth - i.e. how many parent instances it has.
@@ -105,13 +104,14 @@ impl<'i> LogUpdate<'i> {
 		self.attrs.has(key)
 	}
 
-	/// Returns an attribute [`Value`] and [`Metadata`] by key from the [`LogUpdate`].
+	// TODO: fix me!
+	/// Returns an attribute [`MapValue`] and [`Metadata`] by key from the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_get(&'i self, key: &'i str) -> Option<(Value<'i>, Metadata)> {
+	pub fn attribute_get(&'i self, key: &'i str) -> Option<(MapValue<'i>, Metadata)> {
 		self.attrs.get(key)
 	}
 
-	/// Returns an attribute {key, [`Value`]} iterator for all attributes in the [`LogUpdate`].
+	/// Returns an attribute {key, [`MapValue`]} iterator for all attributes in the [`LogUpdate`].
 	#[inline]
 	pub fn attribute_iter(&'i self) -> MapIter<'i> {
 		self.attrs.iter()
@@ -123,7 +123,7 @@ impl<'i> LogUpdate<'i> {
 		self.attrs.iter_key()
 	}
 
-	/// Returns an {attribute key, [`Value`], [`Metadata`]} iterator for all attributes in the [`LogUpdate`].
+	/// Returns an {attribute key, [`MapValue`], [`Metadata`]} iterator for all attributes in the [`LogUpdate`].
 	#[inline]
 	pub fn attribute_full_iter(&'i self) -> MapFullIter<'i> {
 		self.attrs.iter_full()
@@ -133,6 +133,15 @@ impl<'i> LogUpdate<'i> {
 	#[inline]
 	pub fn copy_attributes_into(&'i self, attrs: &'i mut Map) {
 		attrs.copy_from(self.attrs);
+	}
+
+	// TODO: Test me!
+	/// Converts a given [`MapValue`] to a string representation, expanding strings when possible.
+	pub fn value_as_string(&'i self, val: &MapValue) -> String {
+		let mut s = String::new();
+		val.into_string(&mut s, self.attrs);
+
+		s
 	}
 }
 

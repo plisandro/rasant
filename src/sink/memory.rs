@@ -21,8 +21,8 @@
 use ntime;
 use std::sync::{Arc, Mutex};
 
+use crate::attributes::Value;
 use crate::attributes::map::Map;
-use crate::attributes::value::Value;
 use crate::constant::{ATTRIBUTE_KEY_DETAIL_FILENAME, ATTRIBUTE_KEY_DETAIL_LINE};
 use crate::format;
 use crate::log_update::LogUpdate;

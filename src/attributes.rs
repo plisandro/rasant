@@ -1,4 +1,8 @@
+pub mod container;
 pub mod map;
 pub mod metadata;
-pub mod scalar;
-pub mod value;
+mod scalar;
+mod value;
+
+pub use scalar::Scalar;
+pub use value::Value;

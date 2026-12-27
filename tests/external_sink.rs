@@ -20,7 +20,12 @@ impl Sink for DummySink {
 
 		write!(out, "level: {:?}, msg: {}, attrs:", update.level(), update.message())?;
 		for (key, value, meta) in update.attribute_full_iter() {
-			write!(out, " <{key}{eph} -> {value}>", eph = if meta.get(AttributeMetadataField::Ephemeral) { " (ephemeral)" } else { "" })?;
+			write!(
+				out,
+				" <{key}{eph} -> {value}>",
+				eph = if meta.get(AttributeMetadataField::Ephemeral) { " (ephemeral)" } else { "" },
+				value = update.value_as_string(&value)
+			)?;
 		}
 		out.push(b'\n');
 

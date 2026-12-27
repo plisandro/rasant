@@ -5,9 +5,8 @@
 
 use ntime::Format;
 
-use crate::attributes::scalar::Scalar;
-use crate::attributes::scalar::StringIndexContainer;
-use crate::attributes::value::Value;
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::log_update::LogUpdate;
@@ -23,20 +22,18 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Json`] into a [`Writer`].
-pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
+pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
 	match s {
-		Scalar::None => out.str("null"),
-		Scalar::Bool(b) => out.bool(b),
-		Scalar::String(s) => out.str_escaped_quoted(s.as_str(), &Encoding::Rfc8259),
-		Scalar::StringSlice(s) => out.str_escaped_quoted(s, &Encoding::Rfc8259),
-		Scalar::StringIndex(idx) => out.str_escaped_quoted(update.str_by_idx(*idx), &Encoding::Rfc8259),
-		Scalar::Int(i) => out.dec_i64(i),
-		Scalar::LongInt(i) => out.dec_i128(i),
-		Scalar::Size(s) => out.dec_isize(s),
-		Scalar::Uint(u) => out.dec_u64(u),
-		Scalar::LongUint(u) => out.dec_u128(u),
-		Scalar::Usize(s) => out.dec_usize(s),
-		Scalar::Float(f) => {
+		MapScalar::None => out.str("null"),
+		MapScalar::Bool(b) => out.bool(b),
+		MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Rfc8259),
+		MapScalar::Int(i) => out.dec_i64(i),
+		MapScalar::LongInt(i) => out.dec_i128(i),
+		MapScalar::Size(s) => out.dec_isize(s),
+		MapScalar::Uint(u) => out.dec_u64(u),
+		MapScalar::LongUint(u) => out.dec_u128(u),
+		MapScalar::Usize(s) => out.dec_usize(s),
+		MapScalar::Float(f) => {
 			if f.is_infinite() || f.is_nan() {
 				out.str("null")
 			} else {
@@ -47,28 +44,28 @@ pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Json`] into a [`Writer`].
-pub fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
+pub fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
 	match val {
-		Value::Scalar(s) => write_scalar(out, update, s),
-		Value::List(ss) => {
+		MapValue::Scalar(s) => write_scalar(out, container, s),
+		MapValue::List(ss) => {
 			out.u8(b'[');
 			for i in 0..ss.len() {
 				if i != 0 {
 					out.u8(b',');
 				}
-				write_scalar(out, update, &ss[i]);
+				write_scalar(out, container, &ss[i]);
 			}
 			out.u8(b']');
 		}
-		Value::Map(keys, ss) => {
+		MapValue::Map(keys, ss) => {
 			out.u8(b'{');
 			for i in 0..keys.len() {
 				if i != 0 {
 					out.u8(b',');
 				}
-				write_scalar(out, update, &keys[i]);
+				write_scalar(out, container, &keys[i]);
 				out.u8(b':');
-				write_scalar(out, update, &ss[i]);
+				write_scalar(out, container, &ss[i]);
 			}
 			out.u8(b'}');
 		}
@@ -117,76 +114,74 @@ mod tests {
 
 	use ntime::Timestamp;
 
+	use crate::attributes::container::FixedStringContainer;
 	use crate::attributes::map::Map;
+	use crate::attributes::{Scalar, Value};
 	use crate::level::Level;
 	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_scalar() {
+		let container = FixedStringContainer::new(["", "abcd 1234", "quizás\n\"lala\""]);
+
 		for tc in [
-			(Scalar::from(None::<bool>), "null"),
-			(Scalar::from(true), "true"),
-			(Scalar::from(""), "\"\""),
-			(Scalar::from("abcd 1234"), "\"abcd 1234\""),
-			(Scalar::from("quizás\n\"lala\""), "\"quizás\\n\\\"lala\\\"\""),
-			(Scalar::from(-123), "-123"),
-			(Scalar::from(-12345678901234567_i128), "-12345678901234567"),
-			(Scalar::from(89801234567890123_i128), "89801234567890123"),
-			(Scalar::from(-12345678901234567_isize), "-12345678901234567"),
-			(Scalar::from(89801234567890123_isize), "89801234567890123"),
-			(Scalar::from(123456), "123456"),
-			(Scalar::from(12345678901234567_u128), "12345678901234567"),
-			(Scalar::from(89801234567890123_usize), "89801234567890123"),
-			(Scalar::from(-1234.56789012345), "-1.23456789012345e3"),
-			(Scalar::from(5678901.2345), "5.6789012345e6"),
-			(Scalar::from(f64::INFINITY), "null"),
-			(Scalar::from(f64::NEG_INFINITY), "null"),
-			(Scalar::from(f64::NAN), "null"),
+			(MapScalar::None, "null"),
+			(MapScalar::Bool(true), "true"),
+			(MapScalar::String(0), "\"\""),
+			(MapScalar::String(1), "\"abcd 1234\""),
+			(MapScalar::String(2), "\"quizás\\n\\\"lala\\\"\""),
+			(MapScalar::Int(-123), "-123"),
+			(MapScalar::LongInt(-12345678901234567), "-12345678901234567"),
+			(MapScalar::LongInt(89801234567890123), "89801234567890123"),
+			(MapScalar::Size(-12345678901234567), "-12345678901234567"),
+			(MapScalar::Size(89801234567890123), "89801234567890123"),
+			(MapScalar::Uint(123456), "123456"),
+			(MapScalar::LongUint(12345678901234567), "12345678901234567"),
+			(MapScalar::Usize(89801234567890123), "89801234567890123"),
+			(MapScalar::Float(-1234.56789012345), "-1.23456789012345e3"),
+			(MapScalar::Float(5678901.2345), "5.6789012345e6"),
+			(MapScalar::Float(f64::INFINITY), "null"),
+			(MapScalar::Float(f64::NEG_INFINITY), "null"),
+			(MapScalar::Float(f64::NAN), "null"),
 		] {
-			let (s, want): (Scalar, &str) = tc;
+			let (s, want): (MapScalar, &str) = tc;
 			let mut buf = MemWriter::new();
 
-			let when = Timestamp::now();
-			let attrs = Map::new();
-			let update = LogUpdate::from((&when, &attrs));
-
-			write_scalar(&mut buf, &update, &s);
+			write_scalar(&mut buf, &container, &s);
 			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}
 
 	#[test]
 	fn serialize_value() {
+		let container = FixedStringContainer::new(["abcd 1234", "key_a", "key_b", "key_c"]);
+
 		for tc in [
-			(Value::from(None::<i32>), "null"),
-			(Value::from(true), "true"),
-			(Value::from(89801234567890123_usize), "89801234567890123"),
+			(MapValue::Scalar(MapScalar::None), "null"),
+			(MapValue::Scalar(MapScalar::Bool(true)), "true"),
+			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), "89801234567890123"),
 			(
-				Value::from(&[
-					Scalar::from(false),
-					Scalar::from("abcd 1234"),
-					Scalar::from(123),
-					Scalar::from(-89801234567890123_isize),
-					Scalar::from(5678901.2345),
+				MapValue::List(&[
+					MapScalar::Bool(false),
+					MapScalar::String(0),
+					MapScalar::Uint(123),
+					MapScalar::Size(-89801234567890123),
+					MapScalar::Float(5678901.2345),
 				]),
 				"[false,\"abcd 1234\",123,-89801234567890123,5.6789012345e6]",
 			),
 			(
-				Value::from((
-					&[Scalar::from("key_a"), Scalar::from("key_b"), Scalar::from("key_c")],
-					&[Scalar::from(false), Scalar::from(-123), Scalar::from(456.789)],
-				)),
+				MapValue::Map(
+					&[MapScalar::String(1), MapScalar::String(2), MapScalar::String(3)],
+					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
+				),
 				"{\"key_a\":false,\"key_b\":-123,\"key_c\":4.56789e2}",
 			),
 		] {
-			let (v, want): (Value, &str) = tc;
+			let (v, want): (MapValue, &str) = tc;
 			let mut buf = MemWriter::new();
 
-			let when = Timestamp::now();
-			let attrs = Map::new();
-			let update = LogUpdate::from((&when, &attrs));
-
-			write_value(&mut buf, &update, &v);
+			write_value(&mut buf, &container, &v);
 			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}

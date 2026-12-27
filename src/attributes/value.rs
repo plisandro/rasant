@@ -1,10 +1,9 @@
 use std::fmt;
 
+use crate::attributes::Scalar;
 use crate::attributes::map::Map;
-use crate::attributes::scalar::Scalar;
 
 /// [`Value`] definition for all log operations.
-/// These are associated with a single [`&str`] key in attribute maps for [`logger`][crate::Logger]s.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value<'e> {
 	/// A single [`Scalar`] value.
@@ -15,7 +14,7 @@ pub enum Value<'e> {
 	Map(&'e [Scalar], &'e [Scalar]),
 }
 
-/* ----------------------- Value implementation ----------------------- */
+/* ----------------------- Implementations ----------------------- */
 
 impl<'i> Value<'i> {
 	/// Evaluates whether a [`Value`] is [`None`](Scalar::None), or a combination of.

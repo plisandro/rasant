@@ -6,16 +6,20 @@ use std::path;
 use std::string;
 use std::thread;
 
+use crate::attributes::container::StringIndexContainer;
 use crate::level::Level;
 
 /// [Scalar] definitions for all log operations.
-/// Scalars are the basic data units for Rasant, representing a single type.
+///
+/// Scalars are the basic data units for Rasant, representing a single type, and
+/// exposed on the public log API.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scalar {
 	/// An empty value.
 	None,
 	/// A [`bool`]ean.
 	Bool(bool),
+	// TODO: rework all string containers.
 	/// An owned [`String`].
 	/// This type is used for ingestion only. Attribute maps will never yield it.
 	String(string::String),
@@ -39,21 +43,16 @@ pub enum Scalar {
 	Float(f64),
 }
 
-/// A trait for a container of indexed [&str]s, intended for use with [Scalar::StringIndex].
-pub trait StringIndexContainer<'t> {
-	fn str_by_idx(&'t self, idx: usize) -> &'t str;
-}
-
-/* ----------------------- Implementation ----------------------- */
+/* ----------------------- Implementations ----------------------- */
 
 impl fmt::Display for Scalar {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match &self {
 			Self::None => write!(f, "<none>"),
 			Self::Bool(b) => write!(f, "{}", b),
-			Scalar::String(s) => write!(f, "\"{}\"", s.as_str().escape_default()),
-			Scalar::StringSlice(s) => write!(f, "\"{}\"", s.escape_default()),
-			Scalar::StringIndex(idx) => write!(f, "<indexed str #{idx}>"),
+			Self::String(s) => write!(f, "\"{}\"", s.as_str().escape_default()),
+			Self::StringSlice(s) => write!(f, "\"{}\"", s.escape_default()),
+			Self::StringIndex(idx) => write!(f, "<indexed str #{idx}>"),
 			Self::Int(i) => write!(f, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -83,9 +82,9 @@ impl<'i> Scalar {
 		match self {
 			Self::None => write!(out, "<none>"),
 			Self::Bool(b) => write!(out, "{}", b),
-			Scalar::String(s) => write!(out, "{}", s),
-			Scalar::StringSlice(s) => write!(out, "{}", s),
-			Scalar::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
+			Self::String(s) => write!(out, "{}", s),
+			Self::StringSlice(s) => write!(out, "{}", s),
+			Self::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
 			Self::Int(i) => write!(out, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -111,9 +110,9 @@ impl<'i> Scalar {
 	/// Writes a string representation of a [`Scalar`] into an [`fmt::Write`].
 	pub fn write_fmt<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
 		match self {
-			Scalar::String(s) => write!(out, "\"{}\"", s.as_str().escape_default()),
-			Scalar::StringSlice(s) => write!(out, "\"{}\"", s.escape_default()),
-			Scalar::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
+			Self::String(s) => write!(out, "\"{}\"", s.as_str().escape_default()),
+			Self::StringSlice(s) => write!(out, "\"{}\"", s.escape_default()),
+			Self::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
 			_ => self.write_fmt_raw(out, container),
 		}
 	}
@@ -136,7 +135,7 @@ impl<'i> Scalar {
 	}
 }
 
-/* ----------------------- Casting ----------------------- */
+/* ----------------------- Castings ----------------------- */
 
 // Support Option<type> for all castable types.
 impl<T: Into<Scalar>> From<Option<T>> for Scalar
@@ -373,7 +372,7 @@ impl From<&path::Path> for Scalar {
 	}
 }
 
-/* ----------------------- Scalar slice helper implementation ----------------------- */
+/* ----------------------- Slice helper implementations ----------------------- */
 
 /// Trait for known types/structs which can be casted into an array of [`Scalar`].
 pub trait ToScalarArray<'t, const N: usize> {

@@ -5,8 +5,9 @@
 
 use ntime::Format;
 
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::MapValue;
 use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
-use crate::attributes::value::Value;
 use crate::console::Color;
 use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
 use crate::format::compact;
@@ -24,9 +25,9 @@ pub fn default_format_config() -> FormatterConfig {
 	}
 }
 
-/// Serializes a [`Value`] for [`OutputFormat::ColorCompact`] into a [`Writer`].
-fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
-	compact::write_value(out, update, val)
+/// Serializes a [`MapValue`] for [`OutputFormat::ColorCompact`] into a [`Writer`].
+fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
+	compact::write_value(out, container, val)
 }
 
 /// Computes the message color escape string for an [`LogUpdate`]s.
@@ -92,44 +93,42 @@ mod tests {
 
 	use ntime::{Format, Precision, Timestamp};
 
-	use crate::attributes::map::Map;
-	use crate::attributes::scalar::Scalar;
-	use crate::attributes::value::Value;
+	use crate::attributes::container::FixedStringContainer;
+	use crate::attributes::map::{Map, MapScalar};
+	use crate::attributes::{Scalar, Value};
 	use crate::console;
 	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_value() {
+		let container = FixedStringContainer::new(["abcd 1234", "key_a", "key_b", "key_c"]);
+
 		for tc in [
-			(Value::from(true), "true"),
-			(Value::from(89801234567890123_usize), "0x13f09bf3ecf84cb"),
+			(MapValue::Scalar(MapScalar::Bool(true)), "true"),
+			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), "0x13f09bf3ecf84cb"),
 			(
-				Value::from(&[
-					Scalar::from(false),
-					Scalar::from("abcd 1234"),
-					Scalar::from(-123),
-					Scalar::None,
-					Scalar::from(89801234567890123_usize),
-					Scalar::from(5678901.2345),
+				MapValue::List(&[
+					MapScalar::Bool(false),
+					MapScalar::String(0),
+					MapScalar::Int(-123),
+					MapScalar::None,
+					MapScalar::Usize(89801234567890123),
+					MapScalar::Float(5678901.2345),
 				]),
 				"[false, \"abcd 1234\", -123, <none>, 0x13f09bf3ecf84cb, 5678901.2345]",
 			),
 			(
-				Value::from((
-					&[Scalar::from("key_a"), Scalar::from("key_b"), Scalar::from("key_c")],
-					&[Scalar::from(false), Scalar::from(-123), Scalar::from(456.789)],
-				)),
+				MapValue::Map(
+					&[MapScalar::String(1), MapScalar::String(2), MapScalar::String(3)],
+					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
+				),
 				"{\"key_a\": false, \"key_b\": -123, \"key_c\": 456.789}",
 			),
 		] {
-			let (v, want): (Value, &str) = tc;
+			let (v, want): (MapValue, &str) = tc;
 			let mut buf = MemWriter::new();
 
-			let when = Timestamp::now();
-			let attrs = Map::new();
-			let update = LogUpdate::from((&when, &attrs));
-
-			write_value(&mut buf, &update, &v);
+			write_value(&mut buf, &container, &v);
 			assert_eq!(buf.as_slice(), want.as_bytes());
 		}
 	}

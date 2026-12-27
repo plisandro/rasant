@@ -1,11 +1,17 @@
+mod scalar;
+mod value;
+
+pub use scalar::MapScalar;
+pub use value::MapValue;
+
 use std::fmt;
 use std::slice;
 
 use crate::constant::DEFAULT_CAPACITY;
 
+use crate::attributes::container::StringIndexContainer;
 use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
-use crate::attributes::scalar::{Scalar, StringIndexContainer};
-use crate::attributes::value::Value;
+use crate::attributes::{Scalar, Value};
 
 /// A store for a ordered map of (key -> [`Value`])
 #[derive(Debug, Clone)]
@@ -16,8 +22,8 @@ pub struct Map {
 	string_idxs: Vec<(usize, usize)>,
 	/// Name string indexes and metadata for all keys: [start, end) + [`Metadata`]
 	key_idxs: Vec<(usize, usize, Metadata)>,
-	/// A container for all Scalars used by Values in this store.
-	scalar_pool: Vec<Scalar>,
+	/// A container for all [`MapScalar`]s used by [`MapValues`] in this store.
+	scalar_pool: Vec<MapScalar>,
 	/// Indexes for 1st and 2nd set of Scalar's associated with each key, as [1_start, end), [2_start, 2_end)
 	/// (0, 0) indicates no 2nd set present.
 	scalar_idxs: Vec<(usize, usize, usize, usize)>,
@@ -62,8 +68,7 @@ impl Map {
 			self.string_pool.push_str(&other.string_pool);
 			self.string_idxs.extend(&other.string_idxs);
 			self.key_idxs.extend(&other.key_idxs);
-			// iterating over scalar_pool yields &Clone instead of Clone >:(
-			self.scalar_pool.extend_from_slice(&other.scalar_pool);
+			self.scalar_pool.extend(&other.scalar_pool);
 			self.scalar_idxs.extend(&other.scalar_idxs);
 		}
 	}
@@ -130,14 +135,18 @@ impl Map {
 		self.key_idxs[idx].2 = meta
 	}
 
-	fn value_by_idx(&self, idx: usize) -> Value<'_> {
+	fn value_by_idx(&self, idx: usize) -> MapValue<'_> {
 		let (start_1, end_1, start_2, end_2) = self.scalar_idxs[idx];
 
-		match start_2 != 0 || end_2 != 0 {
-			// a 2nd set of scalars means we have a Map
-			true => Value::from((&self.scalar_pool[start_1..end_1], &self.scalar_pool[start_2..end_2])),
-			false => Value::from(&self.scalar_pool[start_1..end_1]),
+		if start_2 != 0 || end_2 != 0 {
+			// a 2nd set of scalars means we have a Map.
+			return MapValue::Map(&self.scalar_pool[start_1..end_1], &self.scalar_pool[start_2..end_2]);
 		}
+		if end_1 - start_1 != 1 {
+			// multiple items in the 1st set of scalars means we have a List.
+			return MapValue::List(&self.scalar_pool[start_1..end_1]);
+		}
+		MapValue::Scalar(self.scalar_pool[start_1])
 	}
 
 	/// Evaluates whether a key is contained in the [`Map`].
@@ -178,7 +187,7 @@ impl Map {
 			}
 		});
 		self.scalar_pool.iter_mut().for_each(|mut v| {
-			if let Scalar::StringIndex(idx) = &mut v {
+			if let MapScalar::String(idx) = &mut v {
 				if *idx != 0 && *idx >= del_idx {
 					*idx -= 1
 				}
@@ -186,18 +195,33 @@ impl Map {
 		});
 	}
 
-	fn scalar_convert_to_pooled(&mut self, sc: &Scalar) -> Scalar {
-		if let Scalar::String(s) = sc {
-			let (_, _, idx) = self.string_pool_add(s);
-			return Scalar::StringIndex(idx);
+	#[inline(always)]
+	fn scalar_to_out_scalar(&mut self, s: &Scalar) -> MapScalar {
+		match s {
+			Scalar::None => MapScalar::None,
+			Scalar::Bool(b) => MapScalar::Bool(*b),
+			Scalar::String(s) => {
+				let (_, _, idx) = self.string_pool_add(s.as_str());
+				MapScalar::String(idx)
+			}
+			Scalar::StringSlice(s) => {
+				let (_, _, idx) = self.string_pool_add(s);
+				MapScalar::String(idx)
+			}
+			Scalar::StringIndex(idx) => MapScalar::String(*idx),
+			Scalar::Int(i) => MapScalar::Int(*i),
+			Scalar::LongInt(li) => MapScalar::LongInt(*li),
+			Scalar::Size(s) => MapScalar::Size(*s),
+			Scalar::Uint(u) => MapScalar::Uint(*u),
+			Scalar::LongUint(lu) => MapScalar::LongUint(*lu),
+			Scalar::Usize(s) => MapScalar::Usize(*s),
+			Scalar::Float(f) => MapScalar::Float(*f),
 		}
-
-		sc.clone()
 	}
 
 	fn scalar_pool_delete_strings(&mut self, start: usize, end: usize) {
 		for i in start..end {
-			if let Scalar::StringIndex(idx) = &self.scalar_pool[i] {
+			if let MapScalar::String(idx) = &self.scalar_pool[i] {
 				self.string_pool_remove(*idx);
 			}
 		}
@@ -207,8 +231,8 @@ impl Map {
 		let idx = self.scalar_pool.len();
 
 		for s in ss {
-			let ns = self.scalar_convert_to_pooled(s);
-			self.scalar_pool.push(ns);
+			let os = self.scalar_to_out_scalar(s);
+			self.scalar_pool.push(os);
 		}
 
 		idx
@@ -236,8 +260,8 @@ impl Map {
 		self.scalar_pool_delete_strings(start, start + ss.len());
 
 		for (i, s) in ss.iter().enumerate() {
-			let ns = self.scalar_convert_to_pooled(s);
-			self.scalar_pool[start + i] = ns;
+			let os = self.scalar_to_out_scalar(s);
+			self.scalar_pool[start + i] = os;
 		}
 	}
 
@@ -298,9 +322,9 @@ impl Map {
 		}
 	}
 
-	/// Returns a [`Map`] [`Value`] and its [`Metadata`], by key.
+	/// Returns a [`Map`] [`MapValue`] and its [`Metadata`], by key.
 	#[inline]
-	pub fn get(&self, key: &str) -> Option<(Value<'_>, Metadata)> {
+	pub fn get(&self, key: &str) -> Option<(MapValue<'_>, Metadata)> {
 		match self.idx_by_key(key) {
 			Some(i) => {
 				let meta = self.meta_by_idx(i);
@@ -310,12 +334,13 @@ impl Map {
 		}
 	}
 
-	/// Returns a [`Map`] [`Value`], by key.
+	/// Returns a [`Map`] [`MapValue`], by key.
 	#[inline]
-	pub fn get_value(&self, key: &str) -> Option<Value<'_>> {
+	pub fn get_value(&self, key: &str) -> Option<MapValue<'_>> {
 		self.idx_by_key(key).map(|i| self.value_by_idx(i))
 	}
 
+	/// Inserts/updates a generic [`Value`] into this [`Map`], by key.
 	fn set(&mut self, key: &str, val: &Value, ephemeral: bool) {
 		if key.is_empty() {
 			panic!("empty log attribute key {{\"\" -> {val:?}}}");
@@ -429,7 +454,7 @@ impl<'i> MapIter<'i> {
 
 impl<'i> Iterator for MapIter<'i> {
 	// {key: Value}
-	type Item = (&'i str, Value<'i>);
+	type Item = (&'i str, MapValue<'i>);
 
 	fn next(&mut self) -> Option<Self::Item> {
 		if self.idx >= self.map.len() {
@@ -486,7 +511,7 @@ impl<'i> MapFullIter<'i> {
 }
 
 impl<'i> Iterator for MapFullIter<'i> {
-	type Item = (&'i str, Value<'i>, Metadata);
+	type Item = (&'i str, MapValue<'i>, Metadata);
 
 	fn next(&mut self) -> Option<Self::Item> {
 		if self.idx >= self.map.len() {
@@ -643,7 +668,7 @@ mod map_test {
 		);
 		assert_eq!(
 			attr.string_pool,
-			"key_astring #1then string #2finally string #3key_bsub key 1sub key #2and sub key 3lalalelelelolololokey_ckey_dheap string"
+			"key_astring #1then string #2finally string #3key_bsub key 1sub key #2and sub key 3lalalelelelolololokey_cstatic_stringkey_dheap string"
 		);
 
 		// replace pooled string list with a static list of the same size.
@@ -652,7 +677,7 @@ mod map_test {
 			attr.to_string(),
 			"key_a=[123, \"boo\", 456] key_b={\"sub key 1\": \"lala\", \"sub key #2\": \"lelele\", \"and sub key 3\": \"lolololo\"} key_c=\"static_string\" key_d=\"heap string\""
 		);
-		assert_eq!(attr.string_pool, "key_akey_bsub key 1sub key #2and sub key 3lalalelelelolololokey_ckey_dheap string");
+		assert_eq!(attr.string_pool, "key_akey_bsub key 1sub key #2and sub key 3lalalelelelolololokey_cstatic_stringkey_dheap stringboo");
 
 		// replace string list with different size map
 		attr.insert(
@@ -668,7 +693,7 @@ mod map_test {
 		);
 		assert_eq!(
 			attr.string_pool,
-			"key_akey_bsub key 1sub key #2and sub key 3lalalelelelolololokey_ckey_dheap stringnew sub key 1with sub key 2"
+			"key_akey_bsub key 1sub key #2and sub key 3lalalelelelolololokey_cstatic_stringkey_dheap stringnew sub key 1with sub key 2i'm static!",
 		);
 
 		// replace map with different sized list
@@ -677,12 +702,12 @@ mod map_test {
 			attr.to_string(),
 			"key_a={\"new sub key 1\": 2.14159, \"with sub key 2\": \"i\\'m static!\"} key_b=[\"new string\", 12345] key_c=\"static_string\" key_d=\"heap string\""
 		);
-		assert_eq!(attr.string_pool, "key_akey_bkey_ckey_dheap stringnew sub key 1with sub key 2new string");
+		assert_eq!(attr.string_pool, "key_akey_bkey_cstatic_stringkey_dheap stringnew sub key 1with sub key 2i'm static!new string");
 
 		attr.insert("key_a", Value::from(1111));
 		attr.insert("key_b", Value::from(2222));
 		assert_eq!(attr.to_string(), "key_a=1111 key_b=2222 key_c=\"static_string\" key_d=\"heap string\"");
-		assert_eq!(attr.string_pool, "key_akey_bkey_ckey_dheap string",);
+		assert_eq!(attr.string_pool, "key_akey_bkey_cstatic_stringkey_dheap string");
 	}
 
 	#[test]
@@ -767,9 +792,11 @@ mod map_test {
 		attrs.insert("key_b", Value::from(&[Scalar::from(456), Scalar::from(true)]));
 		attrs.insert("key_c", Value::from(&[Scalar::from(789), Scalar::from(false)]));
 		attrs.insert("error", Value::from("an error"));
-		attrs.insert("key_d", Value::from(&[Scalar::from("new"), Scalar::from("key")]));
+		attrs.insert("key_d", Value::from((&[Scalar::from("new"), Scalar::from("key")], &[Scalar::from(1), Scalar::from(2)])));
 
-		let mut got: Vec<(&str, Value)> = Vec::new();
+		assert_eq!(attrs.to_string(), "error=\"an error\" key_a=123 key_b=[456, true] key_c=[789, false] key_d={\"new\": 1, \"key\": 2}");
+
+		let mut got: Vec<(&str, MapValue)> = Vec::new();
 		for kvs in attrs.iter() {
 			got.push((kvs.0, kvs.1));
 		}
@@ -777,11 +804,12 @@ mod map_test {
 		assert_eq!(
 			got,
 			&[
-				("error", Value::from("an error")),
-				("key_a", Value::from(123)),
-				("key_b", Value::from(&[Scalar::from(456), Scalar::from(true)])),
-				("key_c", Value::from(&[Scalar::from(789), Scalar::from(false)])),
-				("key_d", Value::from(&[Scalar::from("new"), Scalar::from("key")])),
+				("error", MapValue::Scalar(MapScalar::String(4))),
+				("key_a", MapValue::Scalar(MapScalar::Int(123))),
+				// TODO: fix me!
+				("key_b", MapValue::List(&[MapScalar::Int(456), MapScalar::Bool(true)])),
+				("key_c", MapValue::List(&[MapScalar::Int(789), MapScalar::Bool(false)])),
+				("key_d", MapValue::Map(&[MapScalar::String(6), MapScalar::String(7)], &[MapScalar::Int(1), MapScalar::Int(2)])),
 			]
 		);
 	}
@@ -795,6 +823,8 @@ mod map_test {
 		attrs.insert("error", Value::from("first error"));
 		attrs.insert("key_c", Value::from(&[Scalar::from(789), Scalar::from(false)]));
 		attrs.insert("key_d", Value::from(std::f32::consts::PI));
+
+		assert_eq!(attrs.to_string(), "error=\"first error\" key_a=123 key_b=[456, true] key_c=[789, false] key_d=3.1415927410125732");
 
 		let mut got_keys: Vec<&str> = Vec::new();
 		for key in attrs.iter_key() {
@@ -814,7 +844,9 @@ mod map_test {
 		attrs.insert("error", Value::from("an error"));
 		attrs.insert("key_d", Value::from(&[Scalar::from("new"), Scalar::from("key")]));
 
-		let mut got: Vec<(&str, Value, Metadata)> = Vec::new();
+		assert_eq!(attrs.to_string(), "error=\"an error\" key_a=123 key_b=[456, true] key_c=[789, false] key_d=[\"new\", \"key\"]");
+
+		let mut got: Vec<(&str, MapValue, Metadata)> = Vec::new();
 		for kvs in attrs.iter_full() {
 			got.push(kvs);
 		}
@@ -822,12 +854,12 @@ mod map_test {
 		assert_eq!(
 			got,
 			&[
-				("error", Value::from("an error"), 0b110),
-				("key_a", Value::from(123), 0),
-				("key_b", Value::from(&[Scalar::from(456), Scalar::from(true)]), 0),
-				("key_c", Value::from(&[Scalar::from(789), Scalar::from(false)]), 0),
-				("key_d", Value::from(&[Scalar::from("new"), Scalar::from("key")]), 0),
-			]
+				("error", MapValue::Scalar(MapScalar::String(4)), 0b110),
+				("key_a", MapValue::Scalar(MapScalar::Int(123)), 0),
+				("key_b", MapValue::List(&[MapScalar::Int(456), MapScalar::Bool(true)]), 0),
+				("key_c", MapValue::List(&[MapScalar::Int(789), MapScalar::Bool(false)]), 0),
+				("key_d", MapValue::List(&[MapScalar::String(6), MapScalar::String(7)]), 0),
+			],
 		);
 	}
 }

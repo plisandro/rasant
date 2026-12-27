@@ -3,8 +3,8 @@
 //!
 //! Outputs one CBOR-formatted map per log entry.
 
-use crate::attributes::scalar::{Scalar, StringIndexContainer};
-use crate::attributes::value::Value;
+use crate::attributes::container::StringIndexContainer;
+use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::ATTRIBUTE_KEY_MESSAGE;
 use crate::constant::DEFAULT_LOG_DELIMITER_BINARY;
 use crate::format::{FormatterConfig, OutputFormat};
@@ -165,40 +165,38 @@ fn write_timestamp<W: Writer>(out: &mut W, t: &Timestamp, f: &Format) {
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Cbor`] into a [`Writer`].
-pub fn write_scalar<W: Writer>(out: &mut W, update: &LogUpdate, s: &Scalar) {
+pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
 	match s {
-		Scalar::None => write_null(out),
-		Scalar::Bool(b) => write_bool(out, *b),
-		Scalar::String(s) => write_string(out, s.as_str()),
-		Scalar::StringSlice(s) => write_string(out, s),
-		Scalar::StringIndex(i) => write_string(out, update.str_by_idx(*i)),
-		Scalar::Int(i) => write_i64(out, *i),
-		Scalar::LongInt(i) => write_i128(out, *i),
-		Scalar::Size(s) => write_i128(out, *s as i128),
-		Scalar::Uint(u) => write_u64(out, *u),
-		Scalar::LongUint(u) => write_u128(out, *u),
-		Scalar::Usize(s) => write_u128(out, *s as u128),
-		Scalar::Float(f) => write_float(out, *f),
+		MapScalar::None => write_null(out),
+		MapScalar::Bool(b) => write_bool(out, *b),
+		MapScalar::String(i) => write_string(out, container.str_by_idx(*i)),
+		MapScalar::Int(i) => write_i64(out, *i),
+		MapScalar::LongInt(i) => write_i128(out, *i),
+		MapScalar::Size(s) => write_i128(out, *s as i128),
+		MapScalar::Uint(u) => write_u64(out, *u),
+		MapScalar::LongUint(u) => write_u128(out, *u),
+		MapScalar::Usize(s) => write_u128(out, *s as u128),
+		MapScalar::Float(f) => write_float(out, *f),
 	}
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Cbor`] into a [`Writer`].
-pub fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
+pub fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
 	match val {
-		Value::Scalar(s) => write_scalar(out, update, s),
-		Value::List(ss) => {
+		MapValue::Scalar(s) => write_scalar(out, container, s),
+		MapValue::List(ss) => {
 			// major type 4 (array)
 			write_u64_with_major(out, ss.len() as u64, 4 << 5);
 			for i in 0..ss.len() {
-				write_scalar(out, update, &ss[i]);
+				write_scalar(out, container, &ss[i]);
 			}
 		}
-		Value::Map(keys, ss) => {
+		MapValue::Map(keys, ss) => {
 			// major type 5 (map)
 			write_u64_with_major(out, ss.len() as u64, 5 << 5);
 			for i in 0..keys.len() {
-				write_scalar(out, update, &keys[i]);
-				write_scalar(out, update, &ss[i]);
+				write_scalar(out, container, &keys[i]);
+				write_scalar(out, container, &ss[i]);
 			}
 		}
 	}
@@ -232,71 +230,71 @@ mod tests {
 
 	use ntime::{Format, Precision, Timezone};
 
-	use crate::Level;
+	use crate::attributes::container::FixedStringContainer;
 	use crate::attributes::map::Map;
+	use crate::attributes::{Scalar, Value};
+	use crate::level::Level;
 	use crate::write::MemWriter;
 
 	#[test]
 	fn serialize_scalar() {
+		let container = FixedStringContainer::new(["", "abcd 1234", "quizás\n\"lala\""]);
+
 		for tc in [
 			// none
-			(Scalar::None, [0xf6].as_slice()),
+			(MapScalar::None, [0xf6].as_slice()),
 			// booleans
-			(Scalar::from(false), [0xf4].as_slice()),
-			(Scalar::from(true), [0xf5].as_slice()),
+			(MapScalar::Bool(false), [0xf4].as_slice()),
+			(MapScalar::Bool(true), [0xf5].as_slice()),
 			// tiny integer
-			(Scalar::from(0x00), [0x00].as_slice()),
-			(Scalar::from(0x01), [0x01].as_slice()),
-			(Scalar::from(0x17), [0x17].as_slice()),
+			(MapScalar::Uint(0x00), [0x00].as_slice()),
+			(MapScalar::Uint(0x01), [0x01].as_slice()),
+			(MapScalar::Uint(0x17), [0x17].as_slice()),
 			// single byte integer
-			(Scalar::from(0x18), [0x18, 0x18].as_slice()),
-			(Scalar::from(0xcd), [0x18, 0xcd].as_slice()),
-			(Scalar::from(0xff), [0x18, 0xff].as_slice()),
+			(MapScalar::Uint(0x18), [0x18, 0x18].as_slice()),
+			(MapScalar::Uint(0xcd), [0x18, 0xcd].as_slice()),
+			(MapScalar::Uint(0xff), [0x18, 0xff].as_slice()),
 			// 2-bytes integer
-			(Scalar::from(0x0100), [0x19, 0x01, 0x00].as_slice()),
-			(Scalar::from(0xabcd), [0x19, 0xab, 0xcd].as_slice()),
-			(Scalar::from(0xffff), [0x19, 0xff, 0xff].as_slice()),
+			(MapScalar::Uint(0x0100), [0x19, 0x01, 0x00].as_slice()),
+			(MapScalar::Uint(0xabcd), [0x19, 0xab, 0xcd].as_slice()),
+			(MapScalar::Uint(0xffff), [0x19, 0xff, 0xff].as_slice()),
 			// 4-bytes integer
-			(Scalar::from(0x00010000), [0x1a, 0x00, 0x01, 0x00, 0x00].as_slice()),
-			(Scalar::from(0x1234abcd), [0x1a, 0x12, 0x34, 0xab, 0xcd].as_slice()),
-			(Scalar::from(0xffffffff_u64), [0x1a, 0xff, 0xff, 0xff, 0xff].as_slice()),
+			(MapScalar::Uint(0x00010000), [0x1a, 0x00, 0x01, 0x00, 0x00].as_slice()),
+			(MapScalar::Uint(0x1234abcd), [0x1a, 0x12, 0x34, 0xab, 0xcd].as_slice()),
+			(MapScalar::Uint(0xffffffff), [0x1a, 0xff, 0xff, 0xff, 0xff].as_slice()),
 			// 8-bytes long integer
-			(Scalar::from(0x0000000100000000_u128), [0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00].as_slice()),
-			(Scalar::from(0x1234567890abcdef_u128), [0x1b, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef].as_slice()),
+			(MapScalar::LongUint(0x0000000100000000), [0x1b, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00].as_slice()),
+			(MapScalar::LongUint(0x1234567890abcdef), [0x1b, 0x12, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xef].as_slice()),
 			// negatives
-			(Scalar::from(-0x01), [0x20].as_slice()),
-			(Scalar::from(-0x18), [0x37].as_slice()),
-			(Scalar::from(-0x19), [0x38, 0x18].as_slice()),
-			(Scalar::from(-0xcd), [0x38, 0xcc].as_slice()),
-			(Scalar::from(-0x0100), [0x38, 0xff].as_slice()),
-			(Scalar::from(-0x0101), [0x39, 0x01, 0x00].as_slice()),
-			(Scalar::from(-0xabcd), [0x39, 0xab, 0xcc].as_slice()),
-			(Scalar::from(-0xffff), [0x39, 0xff, 0xfe].as_slice()),
-			(Scalar::from(-0x00010000), [0x39, 0xff, 0xff].as_slice()),
-			(Scalar::from(-0x00010001), [0x3a, 0x00, 0x01, 0x00, 0x00].as_slice()),
-			(Scalar::from(-0x1234abcd), [0x3a, 0x12, 0x34, 0xab, 0xcc].as_slice()),
-			(Scalar::from(-0xffffff_i64), [0x3a, 0x00, 0xff, 0xff, 0xfe].as_slice()),
-			(Scalar::from(-0x000000100000000_i128), [0x3a, 0xff, 0xff, 0xff, 0xff].as_slice()),
-			(Scalar::from(-0x234567890abcdef_i128), [0x3b, 0x02, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xee].as_slice()),
+			(MapScalar::Int(-0x01), [0x20].as_slice()),
+			(MapScalar::Int(-0x18), [0x37].as_slice()),
+			(MapScalar::Int(-0x19), [0x38, 0x18].as_slice()),
+			(MapScalar::Int(-0xcd), [0x38, 0xcc].as_slice()),
+			(MapScalar::Int(-0x0100), [0x38, 0xff].as_slice()),
+			(MapScalar::Int(-0x0101), [0x39, 0x01, 0x00].as_slice()),
+			(MapScalar::Int(-0xabcd), [0x39, 0xab, 0xcc].as_slice()),
+			(MapScalar::Int(-0xffff), [0x39, 0xff, 0xfe].as_slice()),
+			(MapScalar::Int(-0x00010000), [0x39, 0xff, 0xff].as_slice()),
+			(MapScalar::Int(-0x00010001), [0x3a, 0x00, 0x01, 0x00, 0x00].as_slice()),
+			(MapScalar::Int(-0x1234abcd), [0x3a, 0x12, 0x34, 0xab, 0xcc].as_slice()),
+			(MapScalar::Int(-0xffffff_i64), [0x3a, 0x00, 0xff, 0xff, 0xfe].as_slice()),
+			(MapScalar::LongInt(-0x000000100000000), [0x3a, 0xff, 0xff, 0xff, 0xff].as_slice()),
+			(MapScalar::LongInt(-0x234567890abcdef), [0x3b, 0x02, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xee].as_slice()),
 			// strings
-			(Scalar::from(""), [0x60].as_slice()),
-			(Scalar::from("abcd 1234"), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
+			(MapScalar::String(0), [0x60].as_slice()),
+			(MapScalar::String(1), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
 			(
-				Scalar::from("quizás\n\"lala\""),
+				MapScalar::String(2),
 				[0x6E, 0x71, 0x75, 0x69, 0x7A, 0xC3, 0xA1, 0x73, 0x0A, 0x22, 0x6C, 0x61, 0x6C, 0x61, 0x22].as_slice(),
 			),
 			// floats
-			(Scalar::from(2.666015625), [0xfa, 0x40, 0x2a, 0xa0, 0x00].as_slice()),
-			(Scalar::from(5.1415926535897), [0xfb, 0x40, 0x14, 0x90, 0xfd, 0xaa, 0x22, 0x16, 0x23].as_slice()),
+			(MapScalar::Float(2.666015625), [0xfa, 0x40, 0x2a, 0xa0, 0x00].as_slice()),
+			(MapScalar::Float(5.1415926535897), [0xfb, 0x40, 0x14, 0x90, 0xfd, 0xaa, 0x22, 0x16, 0x23].as_slice()),
 		] {
-			let (s, want): (Scalar, &[u8]) = tc;
+			let (s, want): (MapScalar, &[u8]) = tc;
 			let mut buf = MemWriter::new();
 
-			let when = Timestamp::now();
-			let attrs = Map::new();
-			let update = LogUpdate::from((&when, &attrs));
-
-			write_scalar(&mut buf, &update, &s);
+			write_scalar(&mut buf, &container, &s);
 			assert_eq!(buf.as_slice(), want, "{}", s);
 		}
 	}
@@ -337,20 +335,22 @@ mod tests {
 
 	#[test]
 	fn serialize_value() {
+		let container = FixedStringContainer::new(["lalala", "abcd 1234", "key_a", "key_b", "key_c"]);
+
 		for tc in [
-			(Value::from(None::<u32>), [0xf6].as_slice()),
-			(Value::from("lalala"), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
-			(Value::from(-1234), [0x39, 0x04, 0xd1].as_slice()),
-			(Value::from(true), [0xf5].as_slice()),
-			(Value::from(89801234567890123_usize), [0x1b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xcb].as_slice()),
+			(MapValue::Scalar(MapScalar::None), [0xf6].as_slice()),
+			(MapValue::Scalar(MapScalar::String(0)), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
+			(MapValue::Scalar(MapScalar::Int(-1234)), [0x39, 0x04, 0xd1].as_slice()),
+			(MapValue::Scalar(MapScalar::Bool(true)), [0xf5].as_slice()),
+			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), [0x1b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xcb].as_slice()),
 			(
-				Value::from(&[
-					Scalar::from(false),
-					Scalar::from("abcd 1234"),
-					Scalar::from(None::<bool>),
-					Scalar::from(123),
-					Scalar::from(-89801234567890123_isize),
-					Scalar::from(5678901.2345),
+				MapValue::List(&[
+					MapScalar::Bool(false),
+					MapScalar::String(1),
+					MapScalar::None,
+					MapScalar::Uint(123),
+					MapScalar::Size(-89801234567890123),
+					MapScalar::Float(5678901.2345),
 				]),
 				[
 					0x86, 0xf4, 0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34, 0xf6, 0x18, 0x7b, 0x3b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xca, 0xfb, 0x41, 0x55, 0xa9, 0xcd, 0x4f,
@@ -359,10 +359,10 @@ mod tests {
 				.as_slice(),
 			),
 			(
-				Value::from((
-					&[Scalar::from("key_a"), Scalar::from("key_b"), Scalar::from("key_c")],
-					&[Scalar::from(false), Scalar::from(-123), Scalar::from(456.789)],
-				)),
+				MapValue::Map(
+					&[MapScalar::String(2), MapScalar::String(3), MapScalar::String(4)],
+					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
+				),
 				[
 					0xa3, 0x65, 0x6b, 0x65, 0x79, 0x5f, 0x61, 0xf4, 0x65, 0x6b, 0x65, 0x79, 0x5f, 0x62, 0x38, 0x7a, 0x65, 0x6b, 0x65, 0x79, 0x5f, 0x63, 0xfb, 0x40, 0x7c, 0x8c, 0x9f, 0xbe, 0x76, 0xc8,
 					0xb4,
@@ -370,14 +370,10 @@ mod tests {
 				.as_slice(),
 			),
 		] {
-			let (v, want): (Value, &[u8]) = tc;
+			let (v, want): (MapValue, &[u8]) = tc;
 			let mut buf = MemWriter::new();
 
-			let when = Timestamp::now();
-			let attrs = Map::new();
-			let update = LogUpdate::from((&when, &attrs));
-
-			write_value(&mut buf, &update, &v);
+			write_value(&mut buf, &container, &v);
 			assert_eq!(buf.as_slice(), want);
 		}
 	}
