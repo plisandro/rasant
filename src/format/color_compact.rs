@@ -5,8 +5,8 @@
 
 use ntime::Format;
 
+use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::attributes::value::Value;
-use crate::attributes::{Metadata, MetadataField, MetadataImpl};
 use crate::console::Color;
 use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
 use crate::format::compact;
@@ -92,7 +92,9 @@ mod tests {
 
 	use ntime::{Format, Precision, Timestamp};
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
+	use crate::attributes::scalar::Scalar;
+	use crate::attributes::value::Value;
 	use crate::console;
 	use crate::write::MemWriter;
 

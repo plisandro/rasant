@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::attributes::Map;
+use crate::attributes::map::Map;
 use crate::attributes::scalar::Scalar;
 
 /// [`Value`] definition for all log operations.

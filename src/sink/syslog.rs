@@ -49,7 +49,8 @@ use std::os::unix::net::UnixDatagram;
 
 use ntime;
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
+use crate::attributes::scalar::{Scalar, StringIndexContainer};
+use crate::attributes::value::Value;
 #[cfg(unix)]
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
 use crate::constant::{HOSTNAME, NETWORK_TIMEOUT, PROCESS_ID, PROCESS_NAME};
@@ -625,7 +626,7 @@ mod tests {
 	use ntime::Timestamp;
 	use std::str;
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
 	use crate::level::Level;
 	use crate::sink::Sink;
 

@@ -52,7 +52,7 @@ mod tests {
 	use super::*;
 	use ntime::Timestamp;
 
-	use crate::attributes;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 
 	#[test]
@@ -72,7 +72,7 @@ mod tests {
 		] {
 			let (level, want): (Level, bool) = tc;
 
-			let got = filter.pass(&LogUpdate::from((&Timestamp::now(), level, 0, "this is a test log", &attributes::Map::new())));
+			let got = filter.pass(&LogUpdate::from((&Timestamp::now(), level, 0, "this is a test log", &Map::new())));
 			assert_eq!(got.unwrap(), want);
 		}
 	}

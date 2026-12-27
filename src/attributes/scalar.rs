@@ -413,7 +413,7 @@ impl<'i, T: ToScalar, const N: usize> ToScalarArray<'i, N> for &[T] {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::attributes::Map;
+	use crate::attributes::map::Map;
 
 	#[test]
 	fn from_string() {

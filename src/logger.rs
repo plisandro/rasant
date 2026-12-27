@@ -5,8 +5,8 @@ use std::error::Error;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::attributes;
-use crate::attributes::Value;
+use crate::attributes::map::Map;
+use crate::attributes::value::Value;
 use crate::constant::{ATTRIBUTE_KEY_DETAIL_FILENAME, ATTRIBUTE_KEY_DETAIL_LINE, ATTRIBUTE_KEY_ERROR, DEFAULT_CAPACITY, MAX_LOGGER_DEPTH};
 use crate::filter::Filter;
 use crate::format;
@@ -31,10 +31,10 @@ pub struct Logger {
 	level: Level,
 	detail_level: Option<Level>,
 	is_async: bool,
-	attributes: attributes::Map,
+	attributes: Map,
 	sinks: Vec<WrappedSinkRef>,
 	filters: Vec<WrappedFilterRef>,
-	tmp_attributes: RefCell<attributes::Map>,
+	tmp_attributes: RefCell<Map>,
 }
 
 impl Default for Logger {
@@ -55,10 +55,10 @@ impl<'i> Logger {
 			level: Level::Warning,
 			detail_level: None,
 			is_async: false,
-			attributes: attributes::Map::new(),
+			attributes: Map::new(),
 			sinks: Vec::with_capacity(DEFAULT_CAPACITY),
 			filters: Vec::with_capacity(DEFAULT_CAPACITY),
-			tmp_attributes: RefCell::new(attributes::Map::new()),
+			tmp_attributes: RefCell::new(Map::new()),
 		}
 	}
 
@@ -407,7 +407,7 @@ impl<'i> Logger {
 				do_log(&update, &mut sinks_disabled, &mut filters_disabled);
 			}
 			true => match self.tmp_attributes.try_borrow_mut() {
-				Err(e) => panic!("failed to aqcquire temporary attributes::Map: {e}"),
+				Err(e) => panic!("failed to acquire temporary attributes::map::Map: {e}"),
 				Ok(mut tmp_attrs) => {
 					// straight up copying and extending ephemeral attributes is the most efficient
 					// way to deal with potential collisions. trust me, i've tried everything else.
@@ -435,7 +435,7 @@ impl<'i> Logger {
 				}
 
 				match self.tmp_attributes.try_borrow_mut() {
-					Err(e) => panic!("failed to aqcquire temporary attributes::Map for internal trace: {e}"),
+					Err(e) => panic!("failed to acquire temporary attributes::map::Map for internal trace: {e}"),
 					Ok(mut tmp_attrs) => {
 						tmp_attrs.clear();
 						for (k, v) in attrs.iter() {
@@ -671,7 +671,7 @@ impl Clone for Logger {
 			attributes: self.attributes.clone(),
 			sinks: self.sinks.clone(),
 			filters: self.filters.clone(),
-			tmp_attributes: RefCell::new(attributes::Map::new()),
+			tmp_attributes: RefCell::new(Map::new()),
 		};
 		clone.set_async(self.is_async());
 
@@ -796,7 +796,7 @@ mod log_disabling {
 mod attribute_handling {
 	use super::*;
 
-	use crate::attributes::Scalar;
+	use crate::attributes::scalar::Scalar;
 	use crate::sink;
 
 	#[test]

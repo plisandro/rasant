@@ -5,7 +5,9 @@
 
 use ntime::Format;
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
+use crate::attributes::scalar::Scalar;
+use crate::attributes::scalar::StringIndexContainer;
+use crate::attributes::value::Value;
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::log_update::LogUpdate;
@@ -115,7 +117,7 @@ mod tests {
 
 	use ntime::Timestamp;
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
 	use crate::level::Level;
 	use crate::write::MemWriter;
 

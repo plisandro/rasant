@@ -11,7 +11,7 @@ use std::cmp;
 use std::slice;
 use std::string;
 
-use crate::attributes;
+use crate::attributes::value::Value;
 use crate::filter::{Filter, FilterResult};
 use crate::log_update::LogUpdate;
 
@@ -214,9 +214,9 @@ impl Filter for AttributeValue {
 			let mut found_has_not: bool = false;
 
 			let ss = match val {
-				attributes::Value::Scalar(ref s) => slice::from_ref(s),
-				attributes::Value::List(ss) => ss,
-				attributes::Value::Map(_, ss) => ss,
+				Value::Scalar(ref s) => slice::from_ref(s),
+				Value::List(ss) => ss,
+				Value::Map(_, ss) => ss,
 			};
 
 			for s in ss {
@@ -250,7 +250,7 @@ mod tests {
 	use super::*;
 	use ntime::Timestamp;
 
-	use crate::attributes::Value;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;
 
@@ -258,7 +258,7 @@ mod tests {
 	fn message() {
 		fn run(mut filter: Message, want: bool) {
 			let when = Timestamp::now();
-			let attrs = attributes::Map::new();
+			let attrs = Map::new();
 			let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 			assert_eq!(filter.pass(&update).unwrap(), want);
@@ -460,7 +460,7 @@ mod tests {
 	fn attribute_keys_single() {
 		fn run(mut filter: AttributeKey, want: bool) {
 			let when = Timestamp::now();
-			let mut attrs = attributes::Map::new();
+			let mut attrs = Map::new();
 			attrs.insert("a_string", Value::from("hello there!"));
 			attrs.insert("an_int", Value::from(12345));
 			attrs.insert("a_float", Value::from(6_789.012_f32));
@@ -575,7 +575,7 @@ mod tests {
 	fn attribute_values() {
 		fn run(mut filter: AttributeValue, want: bool) {
 			let when = Timestamp::now();
-			let mut attrs = attributes::Map::new();
+			let mut attrs = Map::new();
 			attrs.insert("a_string", Value::from("hello there!"));
 			attrs.insert("an_int", Value::from(12345));
 			attrs.insert("a_float", Value::from(6_789.012_f32));

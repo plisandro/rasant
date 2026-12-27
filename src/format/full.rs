@@ -11,8 +11,8 @@
 
 use ntime::Format;
 
+use crate::attributes::metadata::{MetadataField, MetadataImpl};
 use crate::attributes::value::Value;
-use crate::attributes::{MetadataField, MetadataImpl};
 use crate::constant::{
 	DEFAULT_LOG_DELIMITER_STRING, FORMAT_FULL_DEPTH_ELLIPSIS, FORMAT_FULL_DEPTH_ELLIPSIS_LENGTH, FORMAT_FULL_DEPTH_SEPARATOR, FORMAT_FULL_DEPTH_SEPARATOR_LENGTH, FORMAT_FULL_MAX_DEPTH,
 	LEVEL_LONG_NAME_MAX_LENGTH,
@@ -123,7 +123,9 @@ mod tests {
 
 	use ntime::Timestamp;
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
+	use crate::attributes::scalar::Scalar;
+	use crate::attributes::value::Value;
 	use crate::level::Level;
 	use crate::write::MemWriter;
 

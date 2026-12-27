@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError};
 use std::sync::{Condvar, WaitTimeoutResult};
 use std::thread;
 
-use crate::attributes;
+use crate::attributes::map::Map;
 use crate::constant::{DEFAULT_CAPACITY, THREAD_FINALIZE_TIMEOUT};
 use crate::level::Level;
 use crate::log_update::{LogDepth, LogUpdate};
@@ -26,7 +26,7 @@ pub struct AsyncSinkOp {
 	level: Level,
 	depth: LogDepth,
 	msg: String,
-	attrs: attributes::Map,
+	attrs: Map,
 }
 
 impl Default for AsyncSinkOp {
@@ -45,7 +45,7 @@ impl<'i> AsyncSinkOp {
 			level: Level::Info,
 			depth: 0,
 			msg: String::from(""),
-			attrs: attributes::Map::new(),
+			attrs: Map::new(),
 		}
 	}
 

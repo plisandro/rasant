@@ -224,7 +224,7 @@ mod random {
 	use super::*;
 	use ntime::Timestamp;
 
-	use crate::attributes;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;
 
@@ -233,7 +233,7 @@ mod random {
 		let mut filter = Random::with_seed(RandomConfig { probability: 0.33 }, 27182818);
 
 		let when = Timestamp::now();
-		let attrs = attributes::Map::new();
+		let attrs = Map::new();
 		let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 		let mut got: Vec<usize> = Vec::new();
@@ -254,7 +254,7 @@ mod step {
 
 	use ntime::Timestamp;
 
-	use crate::attributes;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;
 
@@ -263,7 +263,7 @@ mod step {
 		let mut filter = Step::new(StepConfig { step: 3 });
 
 		let when = Timestamp::now();
-		let attrs = attributes::Map::new();
+		let attrs = Map::new();
 		let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 		let mut got: Vec<usize> = Vec::new();
@@ -284,7 +284,7 @@ mod random_step {
 
 	use ntime::Timestamp;
 
-	use crate::attributes;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;
 
@@ -293,7 +293,7 @@ mod random_step {
 		let mut filter = RandomStep::with_seed(RandomStepConfig { step: 7 }, 27182818);
 
 		let when = Timestamp::now();
-		let attrs = attributes::Map::new();
+		let attrs = Map::new();
 		let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 		let mut got: Vec<usize> = Vec::new();
@@ -314,7 +314,7 @@ mod burst {
 
 	use ntime::Timestamp;
 
-	use crate::attributes;
+	use crate::attributes::map::Map;
 	use crate::filter::Filter;
 	use crate::level::Level;
 	use crate::test_helpers::sleep;
@@ -322,7 +322,7 @@ mod burst {
 	#[test]
 	fn filtering() {
 		let when = Timestamp::now();
-		let attrs = attributes::Map::new();
+		let attrs = Map::new();
 		let update = LogUpdate::from((&when, Level::Info, 0, "this is a test log", &attrs));
 
 		let mut filter = Burst::new(BurstConfig {

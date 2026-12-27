@@ -11,9 +11,8 @@
 
 use ntime::Format;
 
-use crate::AttributeMetadata;
+use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::attributes::value::Value;
-use crate::attributes::{MetadataField, MetadataImpl};
 use crate::console::Color;
 use crate::constant::{
 	DEFAULT_LOG_DELIMITER_STRING, FORMAT_FULL_DEPTH_ELLIPSIS, FORMAT_FULL_DEPTH_ELLIPSIS_LENGTH, FORMAT_FULL_DEPTH_SEPARATOR, FORMAT_FULL_DEPTH_SEPARATOR_LENGTH, FORMAT_FULL_MAX_DEPTH,
@@ -40,7 +39,7 @@ fn write_value<W: Writer>(out: &mut W, update: &LogUpdate, val: &Value) {
 }
 
 /// Serializes a key:[`Value`] attribute for [`OutputFormat::ColorFull`] into a [`Writer`].
-fn write_attribute<W: Writer>(out: &mut W, update: &LogUpdate, key: &str, val: &Value, meta: AttributeMetadata) {
+fn write_attribute<W: Writer>(out: &mut W, update: &LogUpdate, key: &str, val: &Value, meta: Metadata) {
 	out.space();
 	out.str(color_compact::key_color(meta).to_escape_str());
 	out.str(key);
@@ -134,7 +133,9 @@ mod tests {
 
 	use ntime::{Format, Precision, Timestamp};
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
+	use crate::attributes::scalar::Scalar;
+	use crate::attributes::value::Value;
 	use crate::console;
 	use crate::level::Level;
 	use crate::write::MemWriter;

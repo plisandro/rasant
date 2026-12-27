@@ -17,7 +17,8 @@
 
 use std::os::unix::net::UnixDatagram;
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
+use crate::attributes::scalar::{Scalar, StringIndexContainer};
+use crate::attributes::value::Value;
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::log_update::LogUpdate;
 use crate::sink::{Sink, SinkError, SinkResult};
@@ -313,7 +314,7 @@ mod tests {
 
 	use ntime::Timestamp;
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
 	use crate::level::Level;
 
 	#[test]

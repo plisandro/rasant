@@ -4,7 +4,8 @@
 //1 `2026-01-02 15:16:17.890 [INF] some log message key_1=value_1 key2=[value_2, value_3]`
 use ntime::Format;
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
+use crate::attributes::scalar::{Scalar, StringIndexContainer};
+use crate::attributes::value::Value;
 use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
 use crate::format::{FormatterConfig, OutputFormat};
 use crate::log_update::LogUpdate;
@@ -92,7 +93,8 @@ mod tests {
 
 	use ntime::Timestamp;
 
-	use crate::attributes::{Map, Scalar, Value};
+	use crate::attributes::map::Map;
+	use crate::attributes::scalar::Scalar;
 	use crate::level::Level;
 	use crate::write::MemWriter;
 

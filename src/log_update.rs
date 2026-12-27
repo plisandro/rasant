@@ -5,7 +5,10 @@
 
 use ntime::Timestamp;
 
-use crate::attributes;
+use crate::attributes::map::{Map, MapFullIter, MapIter, MapKeyIter};
+use crate::attributes::metadata::Metadata;
+use crate::attributes::scalar::StringIndexContainer;
+use crate::attributes::value::Value;
 use crate::level;
 
 /// [`Logger`][crate::logger::Logger] depth - i.e. how many parent instances it has.
@@ -14,7 +17,7 @@ pub type LogDepth = u16;
 /// Encapsulates a full log update.
 #[derive(Clone, Debug)]
 pub struct LogUpdate<'s> {
-	/// [Timestamp][`Timestamp`] for the log update.
+	/// [`Timestamp`] for the log update.
 	when: &'s Timestamp,
 	/// [`Level`][level::Level] for the log update.
 	level: level::Level,
@@ -23,12 +26,12 @@ pub struct LogUpdate<'s> {
 	/// Message for the log update.
 	msg: &'s str,
 	/// Attributes for the log update.
-	attrs: &'s attributes::Map,
+	attrs: &'s Map,
 }
 
-/// Initializes a dummy [`LogUpdate`] from a [`Timestamp`] and attributes [`Map`][attributes::Map].
-impl<'i> From<(&'i Timestamp, &'i attributes::Map)> for LogUpdate<'i> {
-	fn from((when, attrs): (&'i Timestamp, &'i attributes::Map)) -> Self {
+/// Initializes a dummy [`LogUpdate`] from a [`Timestamp`] and attributes [`Map`].
+impl<'i> From<(&'i Timestamp, &'i Map)> for LogUpdate<'i> {
+	fn from((when, attrs): (&'i Timestamp, &'i Map)) -> Self {
 		Self {
 			when,
 			level: level::Level::Trace,
@@ -39,9 +42,9 @@ impl<'i> From<(&'i Timestamp, &'i attributes::Map)> for LogUpdate<'i> {
 	}
 }
 
-/// Initializes a [`LogUpdate`] from another [`LogUpdate`] and a new attributes [`Map`][attributes::Map].
-impl<'i> From<(&'i LogUpdate<'i>, &'i attributes::Map)> for LogUpdate<'i> {
-	fn from((other, attrs): (&'i LogUpdate, &'i attributes::Map)) -> Self {
+/// Initializes a [`LogUpdate`] from another [`LogUpdate`] and a new attributes [`Map`].
+impl<'i> From<(&'i LogUpdate<'i>, &'i Map)> for LogUpdate<'i> {
+	fn from((other, attrs): (&'i LogUpdate, &'i Map)) -> Self {
 		Self {
 			when: other.when,
 			level: other.level,
@@ -53,8 +56,8 @@ impl<'i> From<(&'i LogUpdate<'i>, &'i attributes::Map)> for LogUpdate<'i> {
 }
 
 /// Initializes a [`LogUpdate`] from a full set of details.
-impl<'i> From<(&'i Timestamp, level::Level, LogDepth, &'i str, &'i attributes::Map)> for LogUpdate<'i> {
-	fn from((when, level, depth, msg, attrs): (&'i Timestamp, level::Level, LogDepth, &'i str, &'i attributes::Map)) -> Self {
+impl<'i> From<(&'i Timestamp, level::Level, LogDepth, &'i str, &'i Map)> for LogUpdate<'i> {
+	fn from((when, level, depth, msg, attrs): (&'i Timestamp, level::Level, LogDepth, &'i str, &'i Map)) -> Self {
 		Self { when, level, depth, msg, attrs }
 	}
 }
@@ -102,38 +105,38 @@ impl<'i> LogUpdate<'i> {
 		self.attrs.has(key)
 	}
 
-	/// Returns an attribute [`Value`][attributes::Value] and [`Metadata`][attributes::Metadata] by key from the [`LogUpdate`].
+	/// Returns an attribute [`Value`] and [`Metadata`] by key from the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_get(&'i self, key: &'i str) -> Option<(attributes::Value<'i>, attributes::Metadata)> {
+	pub fn attribute_get(&'i self, key: &'i str) -> Option<(Value<'i>, Metadata)> {
 		self.attrs.get(key)
 	}
 
-	/// Returns an attribute {key, [`Value`](attributes::Value)} iterator for all attributes in the [`LogUpdate`].
+	/// Returns an attribute {key, [`Value`]} iterator for all attributes in the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_iter(&'i self) -> attributes::MapIter<'i> {
+	pub fn attribute_iter(&'i self) -> MapIter<'i> {
 		self.attrs.iter()
 	}
 
 	/// Returns an attribute key iterator for all attributes in the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_key_iter(&'i self) -> attributes::MapKeyIter<'i> {
+	pub fn attribute_key_iter(&'i self) -> MapKeyIter<'i> {
 		self.attrs.iter_key()
 	}
 
-	/// Returns an {attribute key, [`Value`](attributes::Value), [`Metadata`](attributes::Metadata)} iterator for all attributes in the [`LogUpdate`].
+	/// Returns an {attribute key, [`Value`], [`Metadata`]} iterator for all attributes in the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_full_iter(&'i self) -> attributes::MapFullIter<'i> {
+	pub fn attribute_full_iter(&'i self) -> MapFullIter<'i> {
 		self.attrs.iter_full()
 	}
 
-	/// Copies all [`LogUpdate`] attributes into a [`Map`][attributes::Map] instance.
+	/// Copies all [`LogUpdate`] attributes into a [`Map`] instance.
 	#[inline]
-	pub fn copy_attributes_into(&'i self, attrs: &'i mut attributes::Map) {
+	pub fn copy_attributes_into(&'i self, attrs: &'i mut Map) {
 		attrs.copy_from(self.attrs);
 	}
 }
 
-impl<'i> attributes::StringIndexContainer<'i> for LogUpdate<'i> {
+impl<'i> StringIndexContainer<'i> for LogUpdate<'i> {
 	#[inline]
 	fn str_by_idx(&'i self, idx: usize) -> &'i str {
 		self.attrs.str_by_idx(idx)

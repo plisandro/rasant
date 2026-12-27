@@ -3,7 +3,8 @@
 //!
 //! Outputs one CBOR-formatted map per log entry.
 
-use crate::attributes::{Scalar, StringIndexContainer, Value};
+use crate::attributes::scalar::{Scalar, StringIndexContainer};
+use crate::attributes::value::Value;
 use crate::constant::ATTRIBUTE_KEY_MESSAGE;
 use crate::constant::DEFAULT_LOG_DELIMITER_BINARY;
 use crate::format::{FormatterConfig, OutputFormat};
@@ -232,7 +233,7 @@ mod tests {
 	use ntime::{Format, Precision, Timezone};
 
 	use crate::Level;
-	use crate::attributes::Map;
+	use crate::attributes::map::Map;
 	use crate::write::MemWriter;
 
 	#[test]

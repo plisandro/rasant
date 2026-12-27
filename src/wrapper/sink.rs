@@ -234,7 +234,7 @@ mod sink_wrapper {
 	use ntime::Timestamp;
 
 	use crate::LogUpdate;
-	use crate::attributes::Map;
+	use crate::attributes::map::Map;
 	use crate::level::Level;
 	use crate::test_helpers::sink::{MockSink, MockSinkResult};
 
