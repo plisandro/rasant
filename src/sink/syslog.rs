@@ -391,7 +391,8 @@ impl Syslog {
 		match s {
 			MapScalar::None => out.str("<none>"),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.hex_i128(i),
 			MapScalar::Size(s) => out.hex_isize(s),
@@ -440,7 +441,8 @@ impl Syslog {
 			// None's are serialized as empty strings.
 			MapScalar::None => (),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::String(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
+			MapScalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
+			MapScalar::StringStatic(s) => out.str_escaped(s, &Encoding::Utf8Rfc5424ParamValue),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.dec_i128(i),
 			MapScalar::Size(s) => out.dec_isize(s),

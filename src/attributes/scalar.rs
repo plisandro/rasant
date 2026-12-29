@@ -3,10 +3,8 @@ use std::ffi;
 use std::fmt;
 use std::net;
 use std::path;
-use std::string;
 use std::thread;
 
-use crate::attributes::container::StringIndexContainer;
 use crate::level::Level;
 
 /// [Scalar] definitions for all log operations.
@@ -14,19 +12,21 @@ use crate::level::Level;
 /// Scalars are the basic data units for Rasant, representing a single type, and
 /// exposed on the public log API.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Scalar {
+pub enum Scalar<'s> {
 	/// An empty value.
 	None,
 	/// A [`bool`]ean.
 	Bool(bool),
-	// TODO: rework all string containers.
+	/// A single Unicode [`char`].
+	Char(char),
 	/// An owned [`String`].
-	/// This type is used for ingestion only. Attribute maps will never yield it.
-	String(string::String),
-	/// A static [`&`str`]ing.
-	StringSlice(&'static str),
-	/// An indexed string, stored in an attribute map.
-	StringIndex(usize),
+	String(String),
+	/// A lifetime-bound [`String`].
+	StringRef(&'s String),
+	/// A lifetime-bound [`&str`]ing.
+	Str(&'s str),
+	/// A static [`&str`]ing.
+	StrStatic(&'static str),
 	/// An integer, internally stored as a [`i64`].
 	Int(i64),
 	/// A long integer, internally stored as a [`i128`].
@@ -45,14 +45,16 @@ pub enum Scalar {
 
 /* ----------------------- Implementations ----------------------- */
 
-impl fmt::Display for Scalar {
+impl<'i> fmt::Display for Scalar<'i> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		match &self {
 			Self::None => write!(f, "<none>"),
 			Self::Bool(b) => write!(f, "{}", b),
+			Self::Char(c) => write!(f, "\"{}\"", c),
 			Self::String(s) => write!(f, "\"{}\"", s.as_str().escape_default()),
-			Self::StringSlice(s) => write!(f, "\"{}\"", s.escape_default()),
-			Self::StringIndex(idx) => write!(f, "<indexed str #{idx}>"),
+			Self::StringRef(s) => write!(f, "\"{}\"", s.as_str().escape_default()),
+			Self::Str(s) => write!(f, "\"{}\"", s.escape_default()),
+			Self::StrStatic(s) => write!(f, "\"{}\"", s.escape_default()),
 			Self::Int(i) => write!(f, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -76,15 +78,17 @@ impl fmt::Display for Scalar {
 	}
 }
 
-impl<'i> Scalar {
+impl<'i> Scalar<'i> {
 	/// Writes a raw string representation of a [`Scalar`] into an [`fmt::Write`].
-	pub fn write_fmt_raw<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
+	pub fn write_fmt_raw<W: fmt::Write>(&self, out: &mut W) -> fmt::Result {
 		match self {
 			Self::None => write!(out, "<none>"),
 			Self::Bool(b) => write!(out, "{}", b),
-			Self::String(s) => write!(out, "{}", s),
-			Self::StringSlice(s) => write!(out, "{}", s),
-			Self::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
+			Self::Char(c) => write!(out, "{}", c),
+			Self::String(s) => write!(out, "{}", s.as_str().escape_default()),
+			Self::StringRef(s) => write!(out, "{}", s.as_str().escape_default()),
+			Self::Str(s) => write!(out, "{}", s.escape_default()),
+			Self::StrStatic(s) => write!(out, "{}", s.escape_default()),
 			Self::Int(i) => write!(out, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -108,25 +112,27 @@ impl<'i> Scalar {
 	}
 
 	/// Writes a string representation of a [`Scalar`] into an [`fmt::Write`].
-	pub fn write_fmt<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
+	pub fn write_fmt<W: fmt::Write>(&self, out: &mut W) -> fmt::Result {
 		match self {
+			Self::Char(c) => write!(out, "\"{}\"", c),
 			Self::String(s) => write!(out, "\"{}\"", s.as_str().escape_default()),
-			Self::StringSlice(s) => write!(out, "\"{}\"", s.escape_default()),
-			Self::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
-			_ => self.write_fmt_raw(out, container),
+			Self::StringRef(s) => write!(out, "\"{}\"", s.as_str().escape_default()),
+			Self::Str(s) => write!(out, "\"{}\"", s.escape_default()),
+			Self::StrStatic(s) => write!(out, "\"{}\"", s.escape_default()),
+			_ => self.write_fmt_raw(out),
 		}
 	}
 
 	/// Serializes a [`Scalar`] into a pre-existing [`String`], whose contents are overwritten.
-	pub fn into_string<C: StringIndexContainer<'i>>(&self, out: &mut String, container: &'i C) {
+	pub fn into_string(&self, out: &mut String) {
 		out.clear();
-		self.write_fmt(out, container).expect("failed to serialize Scalar into_string()");
+		self.write_fmt(out).expect("failed to serialize Scalar into_string()");
 	}
 
 	/// Serializes a raw [`Scalar`] into a pre-existing [`String`], whose contents are overwritten.
-	pub fn into_raw_string<C: StringIndexContainer<'i>>(&self, out: &mut String, container: &'i C) {
+	pub fn into_raw_string(&self, out: &mut String) {
 		out.clear();
-		self.write_fmt_raw(out, container).expect("failed to serialize Scalar into_raw_string()");
+		self.write_fmt_raw(out).expect("failed to serialize Scalar into_raw_string()");
 	}
 
 	/// Creates an array of [`Scalar`]s from a suitable type.
@@ -138,9 +144,9 @@ impl<'i> Scalar {
 /* ----------------------- Castings ----------------------- */
 
 // Support Option<type> for all castable types.
-impl<T: Into<Scalar>> From<Option<T>> for Scalar
+impl<'i, T: Into<Scalar<'i>>> From<Option<T>> for Scalar<'i>
 where
-	Scalar: From<T>,
+	Scalar<'i>: From<T>,
 {
 	fn from(ot: Option<T>) -> Self {
 		match ot {
@@ -150,9 +156,9 @@ where
 	}
 }
 
-impl<T: Clone + Into<Scalar>> From<&Option<T>> for Scalar
+impl<'i, T: Clone + Into<Scalar<'i>>> From<&Option<T>> for Scalar<'i>
 where
-	Scalar: From<T>,
+	Scalar<'i>: From<T>,
 {
 	fn from(ot: &Option<T>) -> Self {
 		match ot {
@@ -166,14 +172,14 @@ where
 macro_rules! cast_type_to_scalar {
 	($source_type: ty, $target_scalar: expr) => {
 		// <type> to Scalar
-		impl From<$source_type> for Scalar {
+		impl<'i> From<$source_type> for Scalar<'i> {
 			fn from(x: $source_type) -> Self {
 				$target_scalar(x.into())
 			}
 		}
 
 		// &<type> to Scalar
-		impl From<&$source_type> for Scalar {
+		impl<'i> From<&$source_type> for Scalar<'i> {
 			fn from(x: &$source_type) -> Self {
 				$target_scalar((*x).into())
 			}
@@ -197,176 +203,184 @@ cast_type_to_scalar!(usize, Self::Usize);
 cast_type_to_scalar!(f32, Self::Float);
 cast_type_to_scalar!(f64, Self::Float);
 
-impl From<char> for Scalar {
-	fn from(c: char) -> Self {
-		Self::String(c.to_string())
+impl<'i> Scalar<'i> {
+	// TODO: integrate me with From somehow?
+	/// Creates a [`Scalar`] from a lifetime-bound [`&str`]ing.
+	pub fn from_str_ref(s: &'i str) -> Self {
+		Self::Str(s)
 	}
 }
 
-impl From<&char> for Scalar {
+impl<'i> From<char> for Scalar<'i> {
+	fn from(c: char) -> Self {
+		Self::Char(c)
+	}
+}
+
+impl<'i> From<&char> for Scalar<'i> {
 	fn from(c: &char) -> Self {
-		Self::String(c.to_string())
+		Self::Char(*c)
+	}
+}
+
+impl<'i> From<&'static str> for Scalar<'i> {
+	fn from(s: &'static str) -> Self {
+		Self::StrStatic(s)
 	}
 }
 
 // Complex data types
-impl From<String> for Scalar {
+impl<'i> From<String> for Scalar<'i> {
 	fn from(s: String) -> Self {
 		Self::String(s)
 	}
 }
 
-impl From<&String> for Scalar {
-	fn from(s: &String) -> Self {
-		Self::String(s.clone())
+impl<'i> From<&'i String> for Scalar<'i> {
+	fn from(s: &'i String) -> Self {
+		Self::StringRef(s)
 	}
 }
 
-impl From<&'static str> for Scalar {
-	fn from(s: &'static str) -> Self {
-		Self::StringSlice(s)
-	}
-}
-
-impl From<Duration> for Scalar {
+impl<'i> From<Duration> for Scalar<'i> {
 	fn from(d: Duration) -> Self {
 		Self::Uint(d.as_secs())
 	}
 }
 
-impl From<&Duration> for Scalar {
+impl<'i> From<&Duration> for Scalar<'i> {
 	fn from(d: &Duration) -> Self {
 		Self::Uint(d.as_secs())
 	}
 }
 
-impl From<Timestamp> for Scalar {
+impl<'i> From<Timestamp> for Scalar<'i> {
 	fn from(t: Timestamp) -> Self {
 		Self::Uint(t.as_secs())
 	}
 }
 
-impl From<&Timestamp> for Scalar {
+impl<'i> From<&Timestamp> for Scalar<'i> {
 	fn from(t: &Timestamp) -> Self {
 		Self::Uint(t.as_secs())
 	}
 }
 
-impl From<thread::ThreadId> for Scalar {
+impl<'i> From<thread::ThreadId> for Scalar<'i> {
 	fn from(t: thread::ThreadId) -> Self {
 		Scalar::from(format!("{:?}", t))
 	}
 }
 
-impl From<&thread::ThreadId> for Scalar {
+impl<'i> From<&thread::ThreadId> for Scalar<'i> {
 	fn from(t: &thread::ThreadId) -> Self {
 		Scalar::from(format!("{:?}", t))
 	}
 }
 
-impl From<Level> for Scalar {
+impl<'i> From<Level> for Scalar<'i> {
 	fn from(l: Level) -> Self {
 		Scalar::from(l.as_str())
 	}
 }
 
-impl From<&Level> for Scalar {
+impl<'i> From<&Level> for Scalar<'i> {
 	fn from(l: &Level) -> Self {
 		Scalar::from(l.as_str())
 	}
 }
 
-impl From<net::Ipv4Addr> for Scalar {
+impl<'i> From<net::Ipv4Addr> for Scalar<'i> {
 	fn from(a: net::Ipv4Addr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::Ipv4Addr> for Scalar {
+impl<'i> From<&net::Ipv4Addr> for Scalar<'i> {
 	fn from(a: &net::Ipv4Addr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<net::Ipv6Addr> for Scalar {
+impl<'i> From<net::Ipv6Addr> for Scalar<'i> {
 	fn from(a: net::Ipv6Addr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::Ipv6Addr> for Scalar {
+impl<'i> From<&net::Ipv6Addr> for Scalar<'i> {
 	fn from(a: &net::Ipv6Addr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<net::IpAddr> for Scalar {
+impl<'i> From<net::IpAddr> for Scalar<'i> {
 	fn from(a: net::IpAddr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::IpAddr> for Scalar {
+impl<'i> From<&net::IpAddr> for Scalar<'i> {
 	fn from(a: &net::IpAddr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<net::SocketAddrV4> for Scalar {
+impl<'i> From<net::SocketAddrV4> for Scalar<'i> {
 	fn from(a: net::SocketAddrV4) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::SocketAddrV4> for Scalar {
+impl<'i> From<&net::SocketAddrV4> for Scalar<'i> {
 	fn from(a: &net::SocketAddrV4) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<net::SocketAddrV6> for Scalar {
+impl<'i> From<net::SocketAddrV6> for Scalar<'i> {
 	fn from(a: net::SocketAddrV6) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::SocketAddrV6> for Scalar {
+impl<'i> From<&net::SocketAddrV6> for Scalar<'i> {
 	fn from(a: &net::SocketAddrV6) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<net::SocketAddr> for Scalar {
+impl<'i> From<net::SocketAddr> for Scalar<'i> {
 	fn from(a: net::SocketAddr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&net::SocketAddr> for Scalar {
+impl<'i> From<&net::SocketAddr> for Scalar<'i> {
 	fn from(a: &net::SocketAddr) -> Self {
 		Scalar::from(a.to_string())
 	}
 }
 
-impl From<&ffi::OsString> for Scalar {
+impl<'i> From<&ffi::OsString> for Scalar<'i> {
 	fn from(pb: &ffi::OsString) -> Self {
 		Scalar::from(String::from(pb.to_string_lossy()))
 	}
 }
 
-impl From<&ffi::OsStr> for Scalar {
+impl<'i> From<&ffi::OsStr> for Scalar<'i> {
 	fn from(os: &ffi::OsStr) -> Self {
 		Scalar::from(String::from(os.to_string_lossy()))
 	}
 }
 
-impl From<&path::PathBuf> for Scalar {
+impl<'i> From<&path::PathBuf> for Scalar<'i> {
 	fn from(pb: &path::PathBuf) -> Self {
 		Scalar::from(String::from(pb.to_string_lossy()))
 	}
 }
 
-impl From<&path::Path> for Scalar {
+impl<'i> From<&path::Path> for Scalar<'i> {
 	fn from(p: &path::Path) -> Self {
 		Scalar::from(String::from(p.to_string_lossy()))
 	}
@@ -377,23 +391,23 @@ impl From<&path::Path> for Scalar {
 /// Trait for known types/structs which can be casted into an array of [`Scalar`].
 pub trait ToScalarArray<'t, const N: usize> {
 	/// Casts the type to a [`Scalar`] array.
-	fn to_scalar_array(self) -> [Scalar; N];
+	fn to_scalar_array(self) -> [Scalar<'t>; N];
 }
 
-impl<'i, T: Into<Scalar>> ToScalarArray<'i, 1> for T
+impl<'i, T: Into<Scalar<'i>>> ToScalarArray<'i, 1> for T
 where
-	Scalar: From<T>,
+	Scalar<'i>: From<T>,
 {
-	fn to_scalar_array(self) -> [Scalar; 1] {
+	fn to_scalar_array(self) -> [Scalar<'i>; 1] {
 		[Scalar::from(self)]
 	}
 }
 
-impl<'i, T: Into<Scalar>, const N: usize> ToScalarArray<'i, N> for [T; N]
+impl<'i, T: Into<Scalar<'i>>, const N: usize> ToScalarArray<'i, N> for [T; N]
 where
-	Scalar: From<T>,
+	Scalar<'i>: From<T>,
 {
-	fn to_scalar_array(self) -> [Scalar; N] {
+	fn to_scalar_array(self) -> [Scalar<'i>; N] {
 		self.map(|x| Scalar::from(x))
 	}
 }
@@ -412,17 +426,18 @@ impl<'i, T: ToScalar, const N: usize> ToScalarArray<'i, N> for &[T] {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::attributes::map::Map;
 
 	#[test]
 	fn from_string() {
 		assert_eq!(Scalar::from(None::<&str>), Scalar::None);
 		assert_eq!(Scalar::from(None::<String>), Scalar::None);
-		assert_eq!(Scalar::from("lalala"), Scalar::StringSlice("lalala"));
-		assert_eq!(Scalar::from("declaró\nen\tcontra"), Scalar::StringSlice("declaró\nen\tcontra"));
-		assert_eq!(Scalar::from(String::from("lalala")), Scalar::String(String::from("lalala")));
-		assert_eq!(Scalar::from(&String::from("lololo")), Scalar::String(String::from("lololo")));
-		assert_eq!(Scalar::from(String::from("declaró\nen\tcontra")), Scalar::String(String::from("declaró\nen\tcontra")));
+		assert_eq!(Scalar::from_str_ref("lalala"), Scalar::Str("lalala"));
+		assert_eq!(Scalar::from("lelele"), Scalar::StrStatic("lelele"));
+		assert_eq!(Scalar::from(String::from("lilili")), Scalar::String("lilili".into()));
+		assert_eq!(Scalar::from(&String::from("lololo")), Scalar::StringRef(&"lololo".into()));
+		assert_eq!(Scalar::from("declaró\nen\tcontra"), Scalar::StrStatic("declaró\nen\tcontra"));
+		assert_eq!(Scalar::from(String::from("declaró\nen\tcontra")), Scalar::String("declaró\nen\tcontra".into()));
+		assert_eq!(Scalar::from(&String::from("declaró\nen\tcontra")), Scalar::StringRef(&"declaró\nen\tcontra".into()));
 	}
 
 	#[test]
@@ -489,15 +504,18 @@ mod tests {
 		assert_eq!(Scalar::from(&(789.012_f64)), Scalar::Float(789.012));
 
 		assert_eq!(Scalar::from(None::<char>), Scalar::None);
-		assert_eq!(Scalar::from('💯'), Scalar::String(String::from("💯")));
-		assert_eq!(Scalar::from(&'💯'), Scalar::String(String::from("💯")));
+		assert_eq!(Scalar::from('💯'), Scalar::Char('💯'));
+		assert_eq!(Scalar::from(&'💯'), Scalar::Char('💯'));
+
+		assert_eq!(Scalar::from(None::<&str>), Scalar::None);
+		assert_eq!(Scalar::from("lalala"), Scalar::StrStatic("lalala"));
 	}
 
 	#[test]
 	fn from_option() {
 		assert_eq!(Scalar::from(None::<bool>), Scalar::None);
 		assert_eq!(Scalar::from(&None::<u32>), Scalar::None);
-		assert_eq!(Scalar::from(Some(String::from("abcd 1234"))), Scalar::String(String::from("abcd 1234")));
+		assert_eq!(Scalar::from(Some("abcd 1234")), Scalar::StrStatic("abcd 1234"));
 		assert_eq!(Scalar::from(&Some(true)), Scalar::Bool(true));
 	}
 
@@ -517,46 +535,43 @@ mod tests {
 		let ip6 = net::Ipv6Addr::new(0x1020, 0x3040, 0x5060, 0x7080, 0x90A0, 0xB0C0, 0xD0E0, 0xF00D);
 
 		assert_eq!(Scalar::from(None::<&net::Ipv4Addr>), Scalar::None);
-		assert_eq!(Scalar::from(&ip4), Scalar::String(String::from("12.34.56.78")));
+		assert_eq!(Scalar::from(&ip4), Scalar::String("12.34.56.78".into()));
 		assert_eq!(Scalar::from(None::<&net::Ipv6Addr>), Scalar::None);
-		assert_eq!(Scalar::from(&ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
+		assert_eq!(Scalar::from(&ip6), Scalar::String("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d".into()));
 		assert_eq!(Scalar::from(None::<&net::IpAddr>), Scalar::None);
-		assert_eq!(Scalar::from(&net::IpAddr::V4(ip4)), Scalar::String(String::from("12.34.56.78")));
-		assert_eq!(Scalar::from(&net::IpAddr::V6(ip6)), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
-		assert_eq!(Scalar::from(ip4), Scalar::String(String::from("12.34.56.78")));
-		assert_eq!(Scalar::from(ip6), Scalar::String(String::from("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d")));
+		assert_eq!(Scalar::from(&net::IpAddr::V4(ip4)), Scalar::String("12.34.56.78".into()));
+		assert_eq!(Scalar::from(&net::IpAddr::V6(ip6)), Scalar::String("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d".into()));
+		assert_eq!(Scalar::from(ip4), Scalar::String("12.34.56.78".into()));
+		assert_eq!(Scalar::from(ip6), Scalar::String("1020:3040:5060:7080:90a0:b0c0:d0e0:f00d".into()));
 
 		let addr4 = net::SocketAddrV4::new(net::Ipv4Addr::new(12, 34, 56, 78), 7777);
 		let addr6 = net::SocketAddrV6::new(net::Ipv6Addr::new(0x1020, 0x3040, 0x5060, 0x7080, 0x90A0, 0xB0C0, 0xD0E0, 0xF00D), 8888, 1, 2);
 
 		assert_eq!(Scalar::from(None::<&net::SocketAddrV4>), Scalar::None);
-		assert_eq!(Scalar::from(&addr4), Scalar::String(String::from("12.34.56.78:7777")));
+		assert_eq!(Scalar::from(&addr4), Scalar::String("12.34.56.78:7777".into()));
 		assert_eq!(Scalar::from(None::<&net::SocketAddrV4>), Scalar::None);
-		assert_eq!(Scalar::from(&addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888")));
+		assert_eq!(Scalar::from(&addr6), Scalar::String("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888".into()));
 		assert_eq!(Scalar::from(None::<&net::SocketAddr>), Scalar::None);
-		assert_eq!(Scalar::from(&net::SocketAddr::V4(addr4)), Scalar::String(String::from("12.34.56.78:7777")));
-		assert_eq!(
-			Scalar::from(&net::SocketAddr::V6(addr6)),
-			Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888"))
-		);
-		assert_eq!(Scalar::from(addr4), Scalar::String(String::from("12.34.56.78:7777")));
-		assert_eq!(Scalar::from(addr6), Scalar::String(String::from("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888")));
+		assert_eq!(Scalar::from(&net::SocketAddr::V4(addr4)), Scalar::String("12.34.56.78:7777".into()));
+		assert_eq!(Scalar::from(&net::SocketAddr::V6(addr6)), Scalar::String("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888".into()));
+		assert_eq!(Scalar::from(addr4), Scalar::String("12.34.56.78:7777".into()));
+		assert_eq!(Scalar::from(addr6), Scalar::String("[1020:3040:5060:7080:90a0:b0c0:d0e0:f00d%2]:8888".into()));
 	}
 
 	#[test]
 	fn from_os_string() {
 		assert_eq!(Scalar::from(None::<&ffi::OsStr>), Scalar::None);
-		assert_eq!(Scalar::from(ffi::OsStr::new("a OS string ref")), Scalar::String(String::from("a OS string ref")));
+		assert_eq!(Scalar::from(ffi::OsStr::new("a OS string ref")), Scalar::String("a OS string ref".into()));
 		assert_eq!(Scalar::from(None::<&ffi::OsString>), Scalar::None);
-		assert_eq!(Scalar::from(&ffi::OsString::from("an owned OS string")), Scalar::String(String::from("an owned OS string")));
+		assert_eq!(Scalar::from(&ffi::OsString::from("an owned OS string")), Scalar::String("an owned OS string".into()));
 	}
 
 	#[test]
 	fn from_path() {
 		assert_eq!(Scalar::from(None::<&path::Path>), Scalar::None);
-		assert_eq!(Scalar::from(path::Path::new("/random/path")), Scalar::String(String::from("/random/path")));
+		assert_eq!(Scalar::from(path::Path::new("/random/path")), Scalar::String("/random/path".into()));
 		assert_eq!(Scalar::from(None::<&path::PathBuf>), Scalar::None);
-		assert_eq!(Scalar::from(&path::PathBuf::from("/random/path/buf")), Scalar::String(String::from("/random/path/buf")));
+		assert_eq!(Scalar::from(&path::PathBuf::from("/random/path/buf")), Scalar::String("/random/path/buf".into()));
 	}
 
 	#[test]
@@ -565,13 +580,18 @@ mod tests {
 			(Scalar::None, "<none>"),
 			(Scalar::Bool(true), "true"),
 			(Scalar::Bool(false), "false"),
-			(Scalar::String(String::from("")), "\"\""),
-			(Scalar::String(String::from("abcd 1234")), "\"abcd 1234\""),
-			(Scalar::String(String::from("declaró\nen\tcontra")), "\"declar\\u{f3}\\nen\\tcontra\""),
-			(Scalar::StringSlice(""), "\"\""),
-			(Scalar::StringSlice("abcd 1234"), "\"abcd 1234\""),
-			(Scalar::StringSlice("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\""),
-			(Scalar::StringIndex(456), "<indexed str #456>"),
+			(Scalar::String("".into()), "\"\""),
+			(Scalar::String("abcd 1234".into()), "\"abcd 1234\""),
+			(Scalar::String("declaró\nen\tcontra".into()), "\"declar\\u{f3}\\nen\\tcontra\""),
+			(Scalar::StringRef(&"".into()), "\"\""),
+			(Scalar::StringRef(&"abcd 1234".into()), "\"abcd 1234\""),
+			(Scalar::StringRef(&"declaró\nen\tcontra".into()), "\"declar\\u{f3}\\nen\\tcontra\""),
+			(Scalar::Str(""), "\"\""),
+			(Scalar::Str("abcd 1234"), "\"abcd 1234\""),
+			(Scalar::Str("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\""),
+			(Scalar::StrStatic(""), "\"\""),
+			(Scalar::StrStatic("abcd 1234"), "\"abcd 1234\""),
+			(Scalar::StrStatic("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\""),
 			(Scalar::Int(-123), "-123"),
 			(Scalar::Int(456), "456"),
 			(Scalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87"),
@@ -596,12 +616,18 @@ mod tests {
 			(Scalar::None, "<none>", "<none>"),
 			(Scalar::Bool(true), "true", "true"),
 			(Scalar::Bool(false), "false", "false"),
-			(Scalar::String(String::from("")), "\"\"", ""),
-			(Scalar::String(String::from("abcd 1234")), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::String(String::from("declaró\nen\tcontra")), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
-			(Scalar::StringSlice(""), "\"\"", ""),
-			(Scalar::StringSlice("abcd 1234"), "\"abcd 1234\"", "abcd 1234"),
-			(Scalar::StringSlice("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(Scalar::String("".into()), "\"\"", ""),
+			(Scalar::String("abcd 1234".into()), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::String("declaró\nen\tcontra".into()), "\"declar\\u{f3}\\nen\\tcontra\"", "declar\\u{f3}\\nen\\tcontra"),
+			(Scalar::StringRef(&"".into()), "\"\"", ""),
+			(Scalar::StringRef(&"abcd 1234".into()), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::StringRef(&"declaró\nen\tcontra".into()), "\"declar\\u{f3}\\nen\\tcontra\"", "declar\\u{f3}\\nen\\tcontra"),
+			(Scalar::Str(""), "\"\"", ""),
+			(Scalar::Str("abcd 1234"), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::Str("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\"", "declar\\u{f3}\\nen\\tcontra"),
+			(Scalar::StrStatic(""), "\"\"", ""),
+			(Scalar::StrStatic("abcd 1234"), "\"abcd 1234\"", "abcd 1234"),
+			(Scalar::StrStatic("declaró\nen\tcontra"), "\"declar\\u{f3}\\nen\\tcontra\"", "declar\\u{f3}\\nen\\tcontra"),
 			(Scalar::Int(-123), "-123", "-123"),
 			(Scalar::Int(456), "456", "456"),
 			(Scalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87", "-0x2bdc545d6b4b87"),
@@ -618,10 +644,9 @@ mod tests {
 
 			let mut out = String::from("lalalala!");
 			let mut out_raw = String::from("lalalala!");
-			let attrs = Map::new();
 
-			s.into_string(&mut out, &attrs);
-			s.into_raw_string(&mut out_raw, &attrs);
+			s.into_string(&mut out);
+			s.into_raw_string(&mut out_raw);
 			assert_eq!(out, want);
 			assert_eq!(out_raw, want_raw);
 		}

@@ -26,7 +26,8 @@ pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, con
 	match s {
 		MapScalar::None => out.str("null"),
 		MapScalar::Bool(b) => out.bool(b),
-		MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Rfc8259),
+		MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Rfc8259),
+		MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Rfc8259),
 		MapScalar::Int(i) => out.dec_i64(i),
 		MapScalar::LongInt(i) => out.dec_i128(i),
 		MapScalar::Size(s) => out.dec_isize(s),
@@ -127,9 +128,9 @@ mod tests {
 		for tc in [
 			(MapScalar::None, "null"),
 			(MapScalar::Bool(true), "true"),
-			(MapScalar::String(0), "\"\""),
-			(MapScalar::String(1), "\"abcd 1234\""),
-			(MapScalar::String(2), "\"quizás\\n\\\"lala\\\"\""),
+			(MapScalar::StringIndex(0), "\"\""),
+			(MapScalar::StringIndex(1), "\"abcd 1234\""),
+			(MapScalar::StringIndex(2), "\"quizás\\n\\\"lala\\\"\""),
 			(MapScalar::Int(-123), "-123"),
 			(MapScalar::LongInt(-12345678901234567), "-12345678901234567"),
 			(MapScalar::LongInt(89801234567890123), "89801234567890123"),
@@ -163,7 +164,7 @@ mod tests {
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::String(0),
+					MapScalar::StringIndex(0),
 					MapScalar::Uint(123),
 					MapScalar::Size(-89801234567890123),
 					MapScalar::Float(5678901.2345),
@@ -172,7 +173,7 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::String(1), MapScalar::String(2), MapScalar::String(3)],
+					&[MapScalar::StringIndex(1), MapScalar::StringIndex(2), MapScalar::StringIndex(3)],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				"{\"key_a\":false,\"key_b\":-123,\"key_c\":4.56789e2}",

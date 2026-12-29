@@ -141,7 +141,7 @@ mod tests {
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::String(0),
+					MapScalar::StringIndex(0),
 					MapScalar::Int(-123),
 					MapScalar::Usize(89801234567890123),
 					MapScalar::Float(5678901.2345),
@@ -150,7 +150,7 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::String(1), MapScalar::String(2), MapScalar::String(3)],
+					&[MapScalar::StringIndex(1), MapScalar::StringIndex(2), MapScalar::StringIndex(3)],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				"{\"key_a\": false, \"key_b\": -123, \"key_c\": 456.789}",

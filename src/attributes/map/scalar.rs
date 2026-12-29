@@ -13,7 +13,9 @@ pub enum MapScalar {
 	/// A [`bool`]ean.
 	Bool(bool),
 	/// An indexed string, stored in an container - f.ex. an attribute [`Map`][crate::attributes::map::Map].
-	String(usize),
+	StringIndex(usize),
+	/// A static [`&str`]ing.
+	StringStatic(&'static str),
 	/// An integer, internally stored as a [`i64`].
 	Int(i64),
 	/// A long integer, internally stored as a [`i128`].
@@ -37,7 +39,8 @@ impl fmt::Display for MapScalar {
 		match &self {
 			Self::None => write!(f, "<none>"),
 			Self::Bool(b) => write!(f, "{}", b),
-			Self::String(idx) => write!(f, "<indexed string #{idx}>"),
+			Self::StringIndex(idx) => write!(f, "<indexed string #{idx}>"),
+			Self::StringStatic(s) => write!(f, "\"{}\"", s),
 			Self::Int(i) => write!(f, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -67,7 +70,8 @@ impl<'i> MapScalar {
 		match self {
 			Self::None => write!(out, "<none>"),
 			Self::Bool(b) => write!(out, "{}", b),
-			Self::String(idx) => write!(out, "{}", container.str_by_idx(*idx)),
+			Self::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
+			Self::StringStatic(s) => write!(out, "{}", s),
 			Self::Int(i) => write!(out, "{}", i),
 			Self::LongInt(i) => {
 				if *i < 1 {
@@ -93,7 +97,8 @@ impl<'i> MapScalar {
 	/// Writes a string representation of a [`MapScalar`] into an [`fmt::Write`].
 	pub fn write_fmt<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
 		match self {
-			Self::String(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
+			Self::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
+			Self::StringStatic(s) => write!(out, "\"{}\"", s.escape_default()),
 			_ => self.write_fmt_raw(out, container),
 		}
 	}
@@ -124,9 +129,8 @@ mod tests {
 			(MapScalar::None, "<none>"),
 			(MapScalar::Bool(true), "true"),
 			(MapScalar::Bool(false), "false"),
-			(MapScalar::String(0), "<indexed string #0>"),
-			(MapScalar::String(1), "<indexed string #1>"),
-			(MapScalar::String(2), "<indexed string #2>"),
+			(MapScalar::StringIndex(0), "<indexed string #0>"),
+			(MapScalar::StringStatic("lalala"), "\"lalala\""),
 			(MapScalar::Int(-123), "-123"),
 			(MapScalar::Int(456), "456"),
 			(MapScalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87"),
@@ -153,9 +157,10 @@ mod tests {
 			(MapScalar::None, "<none>", "<none>"),
 			(MapScalar::Bool(true), "true", "true"),
 			(MapScalar::Bool(false), "false", "false"),
-			(MapScalar::String(0), "\"\"", ""),
-			(MapScalar::String(1), "\"abcd 1234\"", "abcd 1234"),
-			(MapScalar::String(2), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(MapScalar::StringIndex(0), "\"\"", ""),
+			(MapScalar::StringIndex(1), "\"abcd 1234\"", "abcd 1234"),
+			(MapScalar::StringIndex(2), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(MapScalar::StringStatic("lalala"), "\"lalala\"", "lalala"),
 			(MapScalar::Int(-123), "-123", "-123"),
 			(MapScalar::Int(456), "456", "456"),
 			(MapScalar::LongInt(-12345678901234567), "-0x2bdc545d6b4b87", "-0x2bdc545d6b4b87"),

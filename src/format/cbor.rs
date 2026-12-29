@@ -169,7 +169,8 @@ pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, con
 	match s {
 		MapScalar::None => write_null(out),
 		MapScalar::Bool(b) => write_bool(out, *b),
-		MapScalar::String(i) => write_string(out, container.str_by_idx(*i)),
+		MapScalar::StringIndex(i) => write_string(out, container.str_by_idx(*i)),
+		MapScalar::StringStatic(s) => write_string(out, s),
 		MapScalar::Int(i) => write_i64(out, *i),
 		MapScalar::LongInt(i) => write_i128(out, *i),
 		MapScalar::Size(s) => write_i128(out, *s as i128),
@@ -281,10 +282,10 @@ mod tests {
 			(MapScalar::LongInt(-0x000000100000000), [0x3a, 0xff, 0xff, 0xff, 0xff].as_slice()),
 			(MapScalar::LongInt(-0x234567890abcdef), [0x3b, 0x02, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xee].as_slice()),
 			// strings
-			(MapScalar::String(0), [0x60].as_slice()),
-			(MapScalar::String(1), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
+			(MapScalar::StringIndex(0), [0x60].as_slice()),
+			(MapScalar::StringIndex(1), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
 			(
-				MapScalar::String(2),
+				MapScalar::StringIndex(2),
 				[0x6E, 0x71, 0x75, 0x69, 0x7A, 0xC3, 0xA1, 0x73, 0x0A, 0x22, 0x6C, 0x61, 0x6C, 0x61, 0x22].as_slice(),
 			),
 			// floats
@@ -339,14 +340,14 @@ mod tests {
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::None), [0xf6].as_slice()),
-			(MapValue::Scalar(MapScalar::String(0)), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
+			(MapValue::Scalar(MapScalar::StringIndex(0)), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
 			(MapValue::Scalar(MapScalar::Int(-1234)), [0x39, 0x04, 0xd1].as_slice()),
 			(MapValue::Scalar(MapScalar::Bool(true)), [0xf5].as_slice()),
 			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), [0x1b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xcb].as_slice()),
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::String(1),
+					MapScalar::StringIndex(1),
 					MapScalar::None,
 					MapScalar::Uint(123),
 					MapScalar::Size(-89801234567890123),
@@ -360,7 +361,7 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::String(2), MapScalar::String(3), MapScalar::String(4)],
+					&[MapScalar::StringIndex(2), MapScalar::StringIndex(3), MapScalar::StringIndex(4)],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				[

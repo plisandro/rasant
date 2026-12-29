@@ -108,7 +108,8 @@ impl Journald {
 		match s {
 			MapScalar::None => out.str("<none>"),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::String(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.hex_i128(i),
 			MapScalar::Size(i) => out.hex_isize(i),
@@ -129,7 +130,8 @@ impl Journald {
 				out.u8(b'=');
 				out.bool(b);
 			}
-			MapScalar::String(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
+			MapScalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
+			MapScalar::StringStatic(s) => out.str_escaped(s, &Encoding::Utf8JournalDataValue),
 			MapScalar::Int(i) => {
 				out.u8(b'=');
 				out.dec_i64(i);

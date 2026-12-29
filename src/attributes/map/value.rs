@@ -100,17 +100,17 @@ mod tests {
 	fn to_string() {
 		for tc in [
 			(MapValue::Scalar(MapScalar::Bool(true)), "true"),
-			(MapValue::Scalar(MapScalar::String(0)), "<indexed string #0>"),
+			(MapValue::Scalar(MapScalar::StringIndex(0)), "<indexed string #0>"),
 			(MapValue::Scalar(MapScalar::Size(-12345678901234567)), "-0x2bdc545d6b4b87"),
 			(MapValue::Scalar(MapScalar::Uint(123456)), "123456"),
 			(
-				MapValue::List(&[MapScalar::Bool(true), MapScalar::String(1), MapScalar::Size(-12345678901234567), MapScalar::Uint(123456)]),
+				MapValue::List(&[MapScalar::Bool(true), MapScalar::StringIndex(1), MapScalar::Size(-12345678901234567), MapScalar::Uint(123456)]),
 				"[true, <indexed string #1>, -0x2bdc545d6b4b87, 123456]",
 			),
 			(
 				MapValue::Map(
 					&[MapScalar::Int(123), MapScalar::Int(456), MapScalar::Int(-789)],
-					&[MapScalar::Bool(true), MapScalar::String(2), MapScalar::Size(-111)],
+					&[MapScalar::Bool(true), MapScalar::StringIndex(2), MapScalar::Size(-111)],
 				),
 				"{123: true, 456: <indexed string #2>, -789: -0x6f}",
 			),
@@ -127,17 +127,17 @@ mod tests {
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::Bool(true)), "true"),
-			(MapValue::Scalar(MapScalar::String(0)), "\"\""),
+			(MapValue::Scalar(MapScalar::StringIndex(0)), "\"\""),
 			(MapValue::Scalar(MapScalar::Size(-12345678901234567)), "-0x2bdc545d6b4b87"),
 			(MapValue::Scalar(MapScalar::Uint(123456)), "123456"),
 			(
-				MapValue::List(&[MapScalar::Bool(true), MapScalar::String(1), MapScalar::Size(-12345678901234567), MapScalar::Uint(123456)]),
+				MapValue::List(&[MapScalar::Bool(true), MapScalar::StringIndex(1), MapScalar::Size(-12345678901234567), MapScalar::Uint(123456)]),
 				"[true, \"abcd 1234\", -0x2bdc545d6b4b87, 123456]",
 			),
 			(
 				MapValue::Map(
 					&[MapScalar::Int(123), MapScalar::Int(456), MapScalar::Int(-789)],
-					&[MapScalar::Bool(true), MapScalar::String(2), MapScalar::Size(-111)],
+					&[MapScalar::Bool(true), MapScalar::StringIndex(2), MapScalar::Size(-111)],
 				),
 				"{123: true, 456: \"declar\\u{f3}\\nen\\tcontra\", -789: -0x6f}",
 			),

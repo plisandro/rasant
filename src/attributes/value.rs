@@ -1,17 +1,16 @@
 use std::fmt;
 
 use crate::attributes::Scalar;
-use crate::attributes::map::Map;
 
 /// [`Value`] definition for all log operations.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value<'e> {
 	/// A single [`Scalar`] value.
-	Scalar(Scalar),
+	Scalar(Scalar<'e>),
 	/// An ordered set of [`Scalar`] values.
-	List(&'e [Scalar]),
+	List(&'e [Scalar<'e>]),
 	/// A map-like ordered set of { [`Scalar`] -> [`Scalar`] } value tuples.
-	Map(&'e [Scalar], &'e [Scalar]),
+	Map(&'e [Scalar<'e>], &'e [Scalar<'e>]),
 }
 
 /* ----------------------- Implementations ----------------------- */
@@ -57,16 +56,16 @@ impl<'i> fmt::Display for Value<'i> {
 
 impl<'i> Value<'i> {
 	/// Writes a string representation of a [`Value`] into an [`fmt::Write`].
-	pub fn write_fmt<T: fmt::Write>(&self, out: &mut T, attrs: &Map) -> fmt::Result {
+	pub fn write_fmt<T: fmt::Write>(&self, out: &mut T) -> fmt::Result {
 		match &self {
-			Self::Scalar(s) => s.write_fmt(out, attrs),
+			Self::Scalar(s) => s.write_fmt(out),
 			Self::List(ss) => {
 				write!(out, "[")?;
 				for i in 0..ss.len() {
 					if i != 0 {
 						write!(out, ", ")?;
 					}
-					ss[i].write_fmt(out, attrs)?;
+					ss[i].write_fmt(out)?;
 				}
 				write!(out, "]")
 			}
@@ -76,9 +75,9 @@ impl<'i> Value<'i> {
 					if i != 0 {
 						write!(out, ", ")?;
 					}
-					keys[i].write_fmt(out, attrs)?;
+					keys[i].write_fmt(out)?;
 					write!(out, ": ")?;
-					ss[i].write_fmt(out, attrs)?;
+					ss[i].write_fmt(out)?;
 				}
 				write!(out, "}}")
 			}
@@ -89,21 +88,21 @@ impl<'i> Value<'i> {
 /* ----------------------- Casting ----------------------- */
 
 // casters for Value::Scalar
-impl<'i, T: Into<Scalar>> From<T> for Value<'i> {
+impl<'i, T: Into<Scalar<'i>>> From<T> for Value<'i> {
 	fn from(t: T) -> Self {
 		Self::Scalar(t.into())
 	}
 }
 
 // casters for Value::List
-impl<'i> From<&'i Vec<Scalar>> for Value<'i> {
+impl<'i> From<&'i Vec<Scalar<'i>>> for Value<'i> {
 	fn from(v: &'i Vec<Scalar>) -> Self {
 		Self::List(v.as_slice())
 	}
 }
 
-impl<'i> From<&'i [Scalar]> for Value<'i> {
-	fn from(ss: &'i [Scalar]) -> Self {
+impl<'i> From<&'i [Scalar<'i>]> for Value<'i> {
+	fn from(ss: &'i [Scalar<'i>]) -> Self {
 		match ss.len() {
 			1 => Self::Scalar(ss[0].clone()),
 			_ => Self::List(ss),
@@ -111,8 +110,8 @@ impl<'i> From<&'i [Scalar]> for Value<'i> {
 	}
 }
 
-impl<'i, const N: usize> From<&'i [Scalar; N]> for Value<'i> {
-	fn from(l: &'i [Scalar; N]) -> Self {
+impl<'i, const N: usize> From<&'i [Scalar<'i>; N]> for Value<'i> {
+	fn from(l: &'i [Scalar<'i>; N]) -> Self {
 		Self::List(l.as_slice())
 	}
 }
@@ -127,38 +126,38 @@ impl<'i, T: ToScalar, const N: usize> ToValue for [T; N] {
 */
 
 // casters for Value::Map
-impl<'i> From<(&'i Vec<Scalar>, &'i Vec<Scalar>)> for Value<'i> {
-	fn from(m: (&'i Vec<Scalar>, &'i Vec<Scalar>)) -> Self {
+impl<'i> From<(&'i Vec<Scalar<'i>>, &'i Vec<Scalar<'i>>)> for Value<'i> {
+	fn from(m: (&'i Vec<Scalar<'i>>, &'i Vec<Scalar<'i>>)) -> Self {
 		Self::Map(m.0.as_slice(), m.1.as_slice())
 	}
 }
 
-impl<'i> From<(&'i [Scalar], &'i [Scalar])> for Value<'i> {
-	fn from(m: (&'i [Scalar], &'i [Scalar])) -> Self {
+impl<'i> From<(&'i [Scalar<'i>], &'i [Scalar<'i>])> for Value<'i> {
+	fn from(m: (&'i [Scalar<'i>], &'i [Scalar<'i>])) -> Self {
 		Self::Map(m.0, m.1)
 	}
 }
 
-impl<'i, const N: usize> From<(&'i [Scalar; N], &'i [Scalar; N])> for Value<'i> {
-	fn from(m: (&'i [Scalar; N], &'i [Scalar; N])) -> Self {
+impl<'i, const N: usize> From<(&'i [Scalar<'i>; N], &'i [Scalar<'i>; N])> for Value<'i> {
+	fn from(m: (&'i [Scalar<'i>; N], &'i [Scalar<'i>; N])) -> Self {
 		Self::Map(m.0.as_slice(), m.1.as_slice())
 	}
 }
 
-impl<'i> From<[&'i [Scalar]; 2]> for Value<'i> {
-	fn from(m: [&'i [Scalar]; 2]) -> Self {
+impl<'i> From<[&'i [Scalar<'i>]; 2]> for Value<'i> {
+	fn from(m: [&'i [Scalar<'i>]; 2]) -> Self {
 		Self::Map(m[0], m[1])
 	}
 }
 
-impl<'i, const N: usize> From<[&'i [Scalar; N]; 2]> for Value<'i> {
-	fn from(m: [&'i [Scalar; N]; 2]) -> Self {
+impl<'i, const N: usize> From<[&'i [Scalar<'i>; N]; 2]> for Value<'i> {
+	fn from(m: [&'i [Scalar<'i>; N]; 2]) -> Self {
 		Self::Map(m[0].as_slice(), m[1].as_slice())
 	}
 }
 
-impl<'i, const N: usize> From<&'i [&'i [Scalar; N]; 2]> for Value<'i> {
-	fn from(m: &'i [&'i [Scalar; N]; 2]) -> Self {
+impl<'i, const N: usize> From<&'i [&'i [Scalar<'i>; N]; 2]> for Value<'i> {
+	fn from(m: &'i [&'i [Scalar<'i>; N]; 2]) -> Self {
 		Self::Map(m[0].as_slice(), m[1].as_slice())
 	}
 }
@@ -205,10 +204,13 @@ mod tests {
 	#[test]
 	fn from_scalar() {
 		assert_eq!(Value::from(true), Value::Scalar(Scalar::Bool(true)));
-		assert_eq!(Value::from("lalala"), Value::Scalar(Scalar::StringSlice("lalala")));
-		assert_eq!(Value::from("declaró\nen\tcontra"), Value::Scalar(Scalar::StringSlice("declaró\nen\tcontra")));
-		assert_eq!(Value::from(String::from("lalala")), Value::Scalar(Scalar::String(String::from("lalala"))));
-		assert_eq!(Value::from(String::from("declaró\nen\tcontra")), Value::Scalar(Scalar::String(String::from("declaró\nen\tcontra"))));
+		assert_eq!(Value::from(String::from("testing 123")), Value::Scalar(Scalar::String("testing 123".into())));
+		assert_eq!(Value::from("lalala"), Value::Scalar(Scalar::StrStatic("lalala")));
+		assert_eq!(Value::from("declaró\nen\tcontra"), Value::Scalar(Scalar::StrStatic("declaró\nen\tcontra")));
+		assert_eq!(Value::from(String::from("lalala")), Value::Scalar(Scalar::String("lalala".into())));
+		assert_eq!(Value::from(String::from("declaró\nen\tcontra")), Value::Scalar(Scalar::String("declaró\nen\tcontra".into())));
+		assert_eq!(Value::from(&String::from("lalala")), Value::Scalar(Scalar::StringRef(&"lalala".into())));
+		assert_eq!(Value::from(&String::from("declaró\nen\tcontra")), Value::Scalar(Scalar::StringRef(&"declaró\nen\tcontra".into())));
 		assert_eq!(Value::from(-12_i8), Value::Scalar(Scalar::Int(-12)));
 		assert_eq!(Value::from(345_i16), Value::Scalar(Scalar::Int(345)));
 		assert_eq!(Value::from(-678_i32), Value::Scalar(Scalar::Int(-678)));

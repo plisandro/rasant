@@ -3,15 +3,15 @@ use rasant::Level;
 use rasant::Scalar;
 use rasant::sink;
 
-struct NameCard {
-	name: &'static str,
+struct NameCard<'s> {
+	name: &'s str,
 	age: usize,
 }
 
-impl From<&NameCard> for Scalar {
-	fn from(nc: &NameCard) -> Scalar {
+impl<'i> From<&NameCard<'i>> for Scalar<'i> {
+	fn from(nc: &NameCard) -> Scalar<'i> {
 		// note this will create a new String every time Dummy gets converted into an argument value
-		Scalar::from(format!("i'm {name}, and i am {age} year old", name = nc.name, age = nc.age))
+		Scalar::from(format!("i'm {name}, and i am {age} years old", name = nc.name, age = nc.age))
 	}
 }
 
@@ -33,7 +33,7 @@ fn external_sink() {
 	}
 
 	let got = mem_sink_output.as_string();
-	let want = "2026-03-04 15:10:15.000 [INF] hello! hello_card=\"i\\'m Rasant, and i am 1 year old\"";
+	let want = "2026-03-04 15:10:15.000 [INF] hello! hello_card=\"i\\'m Rasant, and i am 1 years old\"";
 
 	assert_eq!(got, want);
 }
