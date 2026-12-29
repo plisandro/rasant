@@ -5,7 +5,7 @@
 
 use ntime::Format;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::MapValue;
 use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::console::Color;
@@ -26,7 +26,7 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`MapValue`] for [`OutputFormat::ColorCompact`] into a [`Writer`].
-fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
+fn write_value<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
 	compact::write_value(out, container, val)
 }
 
@@ -93,7 +93,7 @@ mod tests {
 
 	use ntime::{Format, Precision, Timestamp};
 
-	use crate::attributes::container::FixedStringContainer;
+	use crate::attributes::container::FixedStringPool;
 	use crate::attributes::map::{Map, MapScalar};
 	use crate::attributes::{Scalar, Value};
 	use crate::console;
@@ -101,7 +101,11 @@ mod tests {
 
 	#[test]
 	fn serialize_value() {
-		let container = FixedStringContainer::new(["abcd 1234", "key_a", "key_b", "key_c"]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("abcd 1234");
+		let (str_b_start, str_b_end) = container.add("key_a");
+		let (str_c_start, str_c_end) = container.add("key_b");
+		let (str_d_start, str_d_end) = container.add("key_c");
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::Bool(true)), "true"),
@@ -109,7 +113,7 @@ mod tests {
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::StringIndex(0),
+					MapScalar::StringIndex(str_a_start, str_a_end),
 					MapScalar::Int(-123),
 					MapScalar::None,
 					MapScalar::Usize(89801234567890123),
@@ -119,7 +123,11 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::StringIndex(1), MapScalar::StringIndex(2), MapScalar::StringIndex(3)],
+					&[
+						MapScalar::StringIndex(str_b_start, str_b_end),
+						MapScalar::StringIndex(str_c_start, str_c_end),
+						MapScalar::StringIndex(str_d_start, str_d_end),
+					],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				"{\"key_a\": false, \"key_b\": -123, \"key_c\": 456.789}",

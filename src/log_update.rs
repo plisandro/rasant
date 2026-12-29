@@ -5,7 +5,7 @@
 
 use ntime::Timestamp;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::{Map, MapFullIter, MapIter, MapKeyIter, MapValue};
 use crate::attributes::metadata::Metadata;
 use crate::level;
@@ -145,9 +145,9 @@ impl<'i> LogUpdate<'i> {
 	}
 }
 
-impl<'i> StringIndexContainer<'i> for LogUpdate<'i> {
+impl<'i> StringPoolContainer<'i> for LogUpdate<'i> {
 	#[inline]
-	fn str_by_idx(&'i self, idx: usize) -> &'i str {
-		self.attrs.str_by_idx(idx)
+	fn str_pool(&'i self) -> &'i str {
+		self.attrs.str_pool()
 	}
 }

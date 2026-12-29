@@ -3,7 +3,7 @@
 //!
 //! Outputs one CBOR-formatted map per log entry.
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::ATTRIBUTE_KEY_MESSAGE;
 use crate::constant::DEFAULT_LOG_DELIMITER_BINARY;
@@ -165,11 +165,11 @@ fn write_timestamp<W: Writer>(out: &mut W, t: &Timestamp, f: &Format) {
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Cbor`] into a [`Writer`].
-pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
+pub fn write_scalar<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
 	match s {
 		MapScalar::None => write_null(out),
 		MapScalar::Bool(b) => write_bool(out, *b),
-		MapScalar::StringIndex(i) => write_string(out, container.str_by_idx(*i)),
+		MapScalar::StringIndex(start, end) => write_string(out, container.str_by_idx_refs(start, end)),
 		MapScalar::StringStatic(s) => write_string(out, s),
 		MapScalar::Int(i) => write_i64(out, *i),
 		MapScalar::LongInt(i) => write_i128(out, *i),
@@ -182,7 +182,7 @@ pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, con
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Cbor`] into a [`Writer`].
-pub fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
+pub fn write_value<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
 	match val {
 		MapValue::Scalar(s) => write_scalar(out, container, s),
 		MapValue::List(ss) => {
@@ -231,7 +231,7 @@ mod tests {
 
 	use ntime::{Format, Precision, Timezone};
 
-	use crate::attributes::container::FixedStringContainer;
+	use crate::attributes::container::FixedStringPool;
 	use crate::attributes::map::Map;
 	use crate::attributes::{Scalar, Value};
 	use crate::level::Level;
@@ -239,7 +239,10 @@ mod tests {
 
 	#[test]
 	fn serialize_scalar() {
-		let container = FixedStringContainer::new(["", "abcd 1234", "quizás\n\"lala\""]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("");
+		let (str_b_start, str_b_end) = container.add("abcd 1234");
+		let (str_c_start, str_c_end) = container.add("quizás\n\"lala\"");
 
 		for tc in [
 			// none
@@ -282,10 +285,13 @@ mod tests {
 			(MapScalar::LongInt(-0x000000100000000), [0x3a, 0xff, 0xff, 0xff, 0xff].as_slice()),
 			(MapScalar::LongInt(-0x234567890abcdef), [0x3b, 0x02, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xee].as_slice()),
 			// strings
-			(MapScalar::StringIndex(0), [0x60].as_slice()),
-			(MapScalar::StringIndex(1), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
+			(MapScalar::StringIndex(str_a_start, str_a_end), [0x60].as_slice()),
 			(
-				MapScalar::StringIndex(2),
+				MapScalar::StringIndex(str_b_start, str_b_end),
+				[0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice(),
+			),
+			(
+				MapScalar::StringIndex(str_c_start, str_c_end),
 				[0x6E, 0x71, 0x75, 0x69, 0x7A, 0xC3, 0xA1, 0x73, 0x0A, 0x22, 0x6C, 0x61, 0x6C, 0x61, 0x22].as_slice(),
 			),
 			// floats
@@ -336,18 +342,26 @@ mod tests {
 
 	#[test]
 	fn serialize_value() {
-		let container = FixedStringContainer::new(["lalala", "abcd 1234", "key_a", "key_b", "key_c"]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("lalala");
+		let (str_b_start, str_b_end) = container.add("abcd 1234");
+		let (str_c_start, str_c_end) = container.add("key_a");
+		let (str_d_start, str_d_end) = container.add("key_b");
+		let (str_e_start, str_e_end) = container.add("key_c");
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::None), [0xf6].as_slice()),
-			(MapValue::Scalar(MapScalar::StringIndex(0)), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
+			(
+				MapValue::Scalar(MapScalar::StringIndex(str_a_start, str_a_end)),
+				[0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice(),
+			),
 			(MapValue::Scalar(MapScalar::Int(-1234)), [0x39, 0x04, 0xd1].as_slice()),
 			(MapValue::Scalar(MapScalar::Bool(true)), [0xf5].as_slice()),
 			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), [0x1b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xcb].as_slice()),
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::StringIndex(1),
+					MapScalar::StringIndex(str_b_start, str_b_end),
 					MapScalar::None,
 					MapScalar::Uint(123),
 					MapScalar::Size(-89801234567890123),
@@ -361,7 +375,11 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::StringIndex(2), MapScalar::StringIndex(3), MapScalar::StringIndex(4)],
+					&[
+						MapScalar::StringIndex(str_c_start, str_c_end),
+						MapScalar::StringIndex(str_d_start, str_d_end),
+						MapScalar::StringIndex(str_e_start, str_e_end),
+					],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				[

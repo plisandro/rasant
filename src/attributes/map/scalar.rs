@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 
 /// Output scalar definitions for all log sinks.
 ///
@@ -12,8 +12,8 @@ pub enum MapScalar {
 	None,
 	/// A [`bool`]ean.
 	Bool(bool),
-	/// An indexed string, stored in an container - f.ex. an attribute [`Map`][crate::attributes::map::Map].
-	StringIndex(usize),
+	/// An indexed string, stored in a string pool - f.ex. an attribute [`Map`][crate::attributes::map::Map].
+	StringIndex(usize, usize),
 	/// A static [`&str`]ing.
 	StringStatic(&'static str),
 	/// An integer, internally stored as a [`i64`].
@@ -39,7 +39,7 @@ impl fmt::Display for MapScalar {
 		match &self {
 			Self::None => write!(f, "<none>"),
 			Self::Bool(b) => write!(f, "{}", b),
-			Self::StringIndex(idx) => write!(f, "<indexed string #{idx}>"),
+			Self::StringIndex(start, end) => write!(f, "<indexed string [{start};{end}]>"),
 			Self::StringStatic(s) => write!(f, "\"{}\"", s),
 			Self::Int(i) => write!(f, "{}", i),
 			Self::LongInt(i) => {
@@ -66,11 +66,11 @@ impl fmt::Display for MapScalar {
 
 impl<'i> MapScalar {
 	/// Writes a raw string representation of a [`MapScalar`] into an [`fmt::Write`].
-	pub fn write_fmt_raw<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
+	pub fn write_fmt_raw<W: fmt::Write, C: StringPoolContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
 		match self {
 			Self::None => write!(out, "<none>"),
 			Self::Bool(b) => write!(out, "{}", b),
-			Self::StringIndex(idx) => write!(out, "{}", container.str_by_idx(*idx)),
+			Self::StringIndex(start, end) => write!(out, "{}", container.str_by_idx_refs(start, end)),
 			Self::StringStatic(s) => write!(out, "{}", s),
 			Self::Int(i) => write!(out, "{}", i),
 			Self::LongInt(i) => {
@@ -95,22 +95,22 @@ impl<'i> MapScalar {
 	}
 
 	/// Writes a string representation of a [`MapScalar`] into an [`fmt::Write`].
-	pub fn write_fmt<W: fmt::Write, C: StringIndexContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
+	pub fn write_fmt<W: fmt::Write, C: StringPoolContainer<'i>>(&self, out: &mut W, container: &'i C) -> fmt::Result {
 		match self {
-			Self::StringIndex(idx) => write!(out, "\"{}\"", container.str_by_idx(*idx).escape_default()),
+			Self::StringIndex(start, end) => write!(out, "\"{}\"", container.str_by_idx_refs(start, end).escape_default()),
 			Self::StringStatic(s) => write!(out, "\"{}\"", s.escape_default()),
 			_ => self.write_fmt_raw(out, container),
 		}
 	}
 
 	/// Serializes a [`MapScalar`] into a pre-existing [`String`], whose contents are overwritten.
-	pub fn into_string<C: StringIndexContainer<'i>>(&self, out: &mut String, container: &'i C) {
+	pub fn into_string<C: StringPoolContainer<'i>>(&self, out: &mut String, container: &'i C) {
 		out.clear();
 		self.write_fmt(out, container).expect("failed to serialize MapScalar into_string()");
 	}
 
 	/// Serializes a raw [`MapScalar`] into a pre-existing [`String`], whose contents are overwritten.
-	pub fn into_raw_string<C: StringIndexContainer<'i>>(&self, out: &mut String, container: &'i C) {
+	pub fn into_raw_string<C: StringPoolContainer<'i>>(&self, out: &mut String, container: &'i C) {
 		out.clear();
 		self.write_fmt_raw(out, container).expect("failed to serialize MapScalar into_raw_string()");
 	}
@@ -121,7 +121,7 @@ impl<'i> MapScalar {
 #[cfg(test)]
 mod tests {
 	use super::*;
-	use crate::attributes::container::FixedStringContainer;
+	use crate::attributes::container::FixedStringPool;
 
 	#[test]
 	fn to_string() {
@@ -129,7 +129,7 @@ mod tests {
 			(MapScalar::None, "<none>"),
 			(MapScalar::Bool(true), "true"),
 			(MapScalar::Bool(false), "false"),
-			(MapScalar::StringIndex(0), "<indexed string #0>"),
+			(MapScalar::StringIndex(3, 10), "<indexed string [3;10]>"),
 			(MapScalar::StringStatic("lalala"), "\"lalala\""),
 			(MapScalar::Int(-123), "-123"),
 			(MapScalar::Int(456), "456"),
@@ -151,15 +151,18 @@ mod tests {
 
 	#[test]
 	fn into_string() {
-		let container = FixedStringContainer::new(["", "abcd 1234", "declaró\nen\tcontra"]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("");
+		let (str_b_start, str_b_end) = container.add("abcd 1234");
+		let (str_c_start, str_c_end) = container.add("declaró\nen\tcontra");
 
 		for tc in [
 			(MapScalar::None, "<none>", "<none>"),
 			(MapScalar::Bool(true), "true", "true"),
 			(MapScalar::Bool(false), "false", "false"),
-			(MapScalar::StringIndex(0), "\"\"", ""),
-			(MapScalar::StringIndex(1), "\"abcd 1234\"", "abcd 1234"),
-			(MapScalar::StringIndex(2), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
+			(MapScalar::StringIndex(str_a_start, str_a_end), "\"\"", ""),
+			(MapScalar::StringIndex(str_b_start, str_b_end), "\"abcd 1234\"", "abcd 1234"),
+			(MapScalar::StringIndex(str_c_start, str_c_end), "\"declar\\u{f3}\\nen\\tcontra\"", "declaró\nen\tcontra"),
 			(MapScalar::StringStatic("lalala"), "\"lalala\"", "lalala"),
 			(MapScalar::Int(-123), "-123", "-123"),
 			(MapScalar::Int(456), "456", "456"),

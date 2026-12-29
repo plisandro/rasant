@@ -5,7 +5,7 @@
 
 use ntime::Format;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::{ATTRIBUTE_KEY_MESSAGE, DEFAULT_LOG_DELIMITER_STRING};
 use crate::format::{FormatterConfig, OutputFormat};
@@ -22,11 +22,11 @@ pub fn default_format_config() -> FormatterConfig {
 }
 
 /// Serializes a [`Scalar`] for [`OutputFormat::Json`] into a [`Writer`].
-pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
+pub fn write_scalar<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, s: &MapScalar) {
 	match s {
 		MapScalar::None => out.str("null"),
 		MapScalar::Bool(b) => out.bool(b),
-		MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Rfc8259),
+		MapScalar::StringIndex(start, end) => out.str_escaped_quoted(container.str_by_idx_refs(start, end), &Encoding::Rfc8259),
 		MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Rfc8259),
 		MapScalar::Int(i) => out.dec_i64(i),
 		MapScalar::LongInt(i) => out.dec_i128(i),
@@ -45,7 +45,7 @@ pub fn write_scalar<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, con
 }
 
 /// Serializes a [`Value`] for [`OutputFormat::Json`] into a [`Writer`].
-pub fn write_value<'f, W: Writer, C: StringIndexContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
+pub fn write_value<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, val: &MapValue) {
 	match val {
 		MapValue::Scalar(s) => write_scalar(out, container, s),
 		MapValue::List(ss) => {
@@ -115,7 +115,7 @@ mod tests {
 
 	use ntime::Timestamp;
 
-	use crate::attributes::container::FixedStringContainer;
+	use crate::attributes::container::FixedStringPool;
 	use crate::attributes::map::Map;
 	use crate::attributes::{Scalar, Value};
 	use crate::level::Level;
@@ -123,14 +123,17 @@ mod tests {
 
 	#[test]
 	fn serialize_scalar() {
-		let container = FixedStringContainer::new(["", "abcd 1234", "quizás\n\"lala\""]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("");
+		let (str_b_start, str_b_end) = container.add("abcd 1234");
+		let (str_c_start, str_c_end) = container.add("quizás\n\"lala\"");
 
 		for tc in [
 			(MapScalar::None, "null"),
 			(MapScalar::Bool(true), "true"),
-			(MapScalar::StringIndex(0), "\"\""),
-			(MapScalar::StringIndex(1), "\"abcd 1234\""),
-			(MapScalar::StringIndex(2), "\"quizás\\n\\\"lala\\\"\""),
+			(MapScalar::StringIndex(str_a_start, str_a_end), "\"\""),
+			(MapScalar::StringIndex(str_b_start, str_b_end), "\"abcd 1234\""),
+			(MapScalar::StringIndex(str_c_start, str_c_end), "\"quizás\\n\\\"lala\\\"\""),
 			(MapScalar::Int(-123), "-123"),
 			(MapScalar::LongInt(-12345678901234567), "-12345678901234567"),
 			(MapScalar::LongInt(89801234567890123), "89801234567890123"),
@@ -155,7 +158,11 @@ mod tests {
 
 	#[test]
 	fn serialize_value() {
-		let container = FixedStringContainer::new(["abcd 1234", "key_a", "key_b", "key_c"]);
+		let mut container = FixedStringPool::new();
+		let (str_a_start, str_a_end) = container.add("abcd 1234");
+		let (str_b_start, str_b_end) = container.add("key_a");
+		let (str_c_start, str_c_end) = container.add("key_b");
+		let (str_d_start, str_d_end) = container.add("key_c");
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::None), "null"),
@@ -164,7 +171,7 @@ mod tests {
 			(
 				MapValue::List(&[
 					MapScalar::Bool(false),
-					MapScalar::StringIndex(0),
+					MapScalar::StringIndex(str_a_start, str_a_end),
 					MapScalar::Uint(123),
 					MapScalar::Size(-89801234567890123),
 					MapScalar::Float(5678901.2345),
@@ -173,7 +180,11 @@ mod tests {
 			),
 			(
 				MapValue::Map(
-					&[MapScalar::StringIndex(1), MapScalar::StringIndex(2), MapScalar::StringIndex(3)],
+					&[
+						MapScalar::StringIndex(str_b_start, str_b_end),
+						MapScalar::StringIndex(str_c_start, str_c_end),
+						MapScalar::StringIndex(str_d_start, str_d_end),
+					],
 					&[MapScalar::Bool(false), MapScalar::Int(-123), MapScalar::Float(456.789)],
 				),
 				"{\"key_a\":false,\"key_b\":-123,\"key_c\":4.56789e2}",

@@ -50,7 +50,7 @@ use std::os::unix::net::UnixDatagram;
 
 use ntime;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::{MapScalar, MapValue};
 #[cfg(unix)]
 use crate::constant::DEFAULT_LOCAL_SYSLOG_SOCKETS;
@@ -386,12 +386,12 @@ impl Syslog {
 
 	/// Serializes a [`MapScalar`] as text into the output buffer.
 	#[inline]
-	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
+	fn write_scalar<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
 			MapScalar::None => out.str("<none>"),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringIndex(start, end) => out.str_escaped_quoted(container.str_by_idx_refs(start, end), &Encoding::Utf8Escaped),
 			MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.hex_i128(i),
@@ -405,7 +405,7 @@ impl Syslog {
 
 	/// Serializes a [`MapValue`] as text into the output buffer.
 	#[inline]
-	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
+	fn write_value<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
 		match val {
 			MapValue::Scalar(s) => self.write_scalar(container, s),
 			MapValue::List(ss) => {
@@ -435,13 +435,13 @@ impl Syslog {
 
 	/// Serializes a [`MapScalar`] as text into the output buffer for RFC 5424 messages.
 	#[inline]
-	fn write_scalar_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
+	fn write_scalar_5424<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
 			// None's are serialized as empty strings.
 			MapScalar::None => (),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8Rfc5424ParamValue),
+			MapScalar::StringIndex(start, end) => out.str_escaped(container.str_by_idx_refs(start, end), &Encoding::Utf8Rfc5424ParamValue),
 			MapScalar::StringStatic(s) => out.str_escaped(s, &Encoding::Utf8Rfc5424ParamValue),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.dec_i128(i),
@@ -455,7 +455,7 @@ impl Syslog {
 
 	/// Serializes a [`MapValue`] as text into the output buffer for RFC 5424 messages.
 	#[inline]
-	fn write_value_5424<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, v: &MapValue) {
+	fn write_value_5424<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, v: &MapValue) {
 		match v {
 			MapValue::Scalar(s) => {
 				// scalars are always encoded as strings: "scalar_value"

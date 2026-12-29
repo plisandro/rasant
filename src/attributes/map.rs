@@ -9,7 +9,7 @@ use std::slice;
 
 use crate::constant::DEFAULT_CAPACITY;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::attributes::{Scalar, Value};
 
@@ -18,8 +18,6 @@ use crate::attributes::{Scalar, Value};
 pub struct Map {
 	/// A container for all strings in this map (keys and [`MapScalar`]s)
 	string_pool: String,
-	/// Indices for every string in the pool: [start, end)
-	string_idxs: Vec<(usize, usize)>,
 	/// Name string indexes and metadata for all keys: [start, end) + [`Metadata`]
 	key_idxs: Vec<(usize, usize, Metadata)>,
 	/// A container for all [`MapScalar`]s used by [`MapValues`] in this store.
@@ -40,7 +38,6 @@ impl Map {
 	pub fn new() -> Self {
 		Self {
 			string_pool: String::with_capacity(DEFAULT_CAPACITY),
-			string_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
 			key_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
 			scalar_pool: Vec::with_capacity(DEFAULT_CAPACITY),
 			scalar_idxs: Vec::with_capacity(DEFAULT_CAPACITY),
@@ -50,7 +47,6 @@ impl Map {
 	/// Blanks all [`Map`] contents.
 	pub fn clear(&mut self) {
 		self.string_pool.clear();
-		self.string_idxs.clear();
 		self.key_idxs.clear();
 		self.scalar_pool.clear();
 		self.scalar_idxs.clear();
@@ -59,14 +55,12 @@ impl Map {
 	/// Copies all contents from a [`Map`] into this one.
 	pub fn copy_from(&mut self, other: &Self) {
 		self.string_pool.clear();
-		self.string_idxs.clear();
 		self.key_idxs.clear();
 		self.scalar_pool.clear();
 		self.scalar_idxs.clear();
 
 		if !other.is_empty() {
 			self.string_pool.push_str(&other.string_pool);
-			self.string_idxs.extend(&other.string_idxs);
 			self.key_idxs.extend(&other.key_idxs);
 			self.scalar_pool.extend(&other.scalar_pool);
 			self.scalar_idxs.extend(&other.scalar_idxs);
@@ -108,10 +102,12 @@ impl Map {
 		MapFullIter::new(self)
 	}
 
-	// for key strings (relatively short, and small in number), a linear
-	// search turns out to be the most efficient way to seek.
+	/// Returns the index for a given [`Map`] key, if present.
+	///
+	/// For key strings (relatively short, and small in number), a linear
+	/// search turns out to be the most efficient way to seek.
 	fn idx_by_key(&self, key: &str) -> Option<usize> {
-		// attribute keys are ASCII strings, so we optimize away Unicode handling
+		// attribute keys are ASCII strings, so we can optimize away Unicode handling
 		let pool = self.string_pool.as_bytes();
 		for (i, &(key_start, key_end, _)) in self.key_idxs.iter().enumerate() {
 			if key.as_bytes() == &pool[key_start..key_end] {
@@ -150,46 +146,39 @@ impl Map {
 	}
 
 	/// Evaluates whether a key is contained in the [`Map`].
+	#[inline(always)]
 	pub fn has(&self, key: &str) -> bool {
 		self.idx_by_key(key).is_some()
 	}
 
-	fn string_pool_add(&mut self, s: &str) -> (usize, usize, usize) {
+	#[inline(always)]
+	fn string_pool_add(&mut self, s: &str) -> (usize, usize) {
 		let start = self.string_pool.len();
 		let end = start + s.len();
-		let idx = self.string_idxs.len();
 
 		self.string_pool.push_str(s);
-		self.string_idxs.push((start, end));
-
-		(start, end, idx)
+		(start, end)
 	}
 
-	fn string_pool_remove(&mut self, del_idx: usize) {
-		let (del_start, del_end) = self.string_idxs[del_idx];
+	fn string_pool_remove(&mut self, del_start: usize, del_end: usize) {
 		let del_size = del_end - del_start;
+		if del_size == 0 {
+			return;
+		}
 		self.string_pool.drain(del_start..del_end);
-		self.string_idxs.remove(del_idx);
 
-		// Re-align all indexed string entries...
-		self.string_idxs.iter_mut().for_each(|(start, end)| {
-			if *start >= del_size && *start >= del_start {
-				*start -= del_size;
-				*end -= del_size;
-			}
-		});
-
-		// ...and all items referring to strings by idx.
+		// re-align all items referring to strings by idxs
 		self.key_idxs.iter_mut().for_each(|(start, end, _)| {
-			if *start >= del_size && *start >= del_start {
+			if *start >= del_end {
 				*start -= del_size;
 				*end -= del_size;
 			}
 		});
 		self.scalar_pool.iter_mut().for_each(|mut v| {
-			if let MapScalar::StringIndex(idx) = &mut v {
-				if *idx != 0 && *idx >= del_idx {
-					*idx -= 1
+			if let MapScalar::StringIndex(start, end) = &mut v {
+				if *start >= del_end {
+					*start -= del_size;
+					*end -= del_size;
 				}
 			}
 		});
@@ -197,27 +186,27 @@ impl Map {
 
 	/// Converts [`Scalar`]s into [`MapScalar`]s for this [`Map`].
 	#[inline(always)]
-	fn scalar_to_out_scalar(&mut self, s: &Scalar) -> MapScalar {
+	fn scalar_to_mapscalar(&mut self, s: &Scalar) -> MapScalar {
 		match s {
 			Scalar::None => MapScalar::None,
 			Scalar::Bool(b) => MapScalar::Bool(*b),
 			Scalar::Char(c) => {
 				// char::MAX_LEN_UTF8 is 4 bytes
 				let mut buf: [u8; 4] = [0; 4];
-				let (_, _, idx) = self.string_pool_add(c.encode_utf8(&mut buf));
-				MapScalar::StringIndex(idx)
+				let (start, end) = self.string_pool_add(c.encode_utf8(&mut buf));
+				MapScalar::StringIndex(start, end)
 			}
 			Scalar::String(s) => {
-				let (_, _, idx) = self.string_pool_add(s.as_str());
-				MapScalar::StringIndex(idx)
+				let (start, end) = self.string_pool_add(s.as_str());
+				MapScalar::StringIndex(start, end)
 			}
 			Scalar::StringRef(s) => {
-				let (_, _, idx) = self.string_pool_add(s.as_str());
-				MapScalar::StringIndex(idx)
+				let (start, end) = self.string_pool_add(s.as_str());
+				MapScalar::StringIndex(start, end)
 			}
 			Scalar::Str(s) => {
-				let (_, _, idx) = self.string_pool_add(s);
-				MapScalar::StringIndex(idx)
+				let (start, end) = self.string_pool_add(s);
+				MapScalar::StringIndex(start, end)
 			}
 			Scalar::StrStatic(s) => MapScalar::StringStatic(s),
 			Scalar::Int(i) => MapScalar::Int(*i),
@@ -231,20 +220,34 @@ impl Map {
 	}
 
 	fn scalar_pool_delete_strings(&mut self, start: usize, end: usize) {
-		for i in start..end {
-			if let MapScalar::StringIndex(idx) = &self.scalar_pool[i] {
-				self.string_pool_remove(*idx);
+		// rely on the fact that MapScalars in a given range (i.e. a MapValue)
+		// are always inserted in sequence; this allows to cleanly delete
+		// strings attached to them as a single block operation.
+		let (mut del_start, mut del_end) = (0_usize, 0_usize);
+
+		for s in self.scalar_pool.iter().take(end).skip(start) {
+			if let MapScalar::StringIndex(start, end) = s {
+				if start == end {
+					// ignore empty strings
+					continue;
+				}
+				if del_start == 0 && del_end == 0 {
+					del_start = *start;
+				}
+				del_end = *end;
 			}
 		}
+
+		self.string_pool_remove(del_start, del_end);
 	}
 
 	fn scalar_pool_extend(&mut self, ss: &[Scalar]) -> usize {
 		let idx = self.scalar_pool.len();
 
-		for s in ss {
-			let os = self.scalar_to_out_scalar(s);
-			self.scalar_pool.push(os);
-		}
+		ss.iter().for_each(|s| {
+			let ms = self.scalar_to_mapscalar(s);
+			self.scalar_pool.push(ms);
+		});
 
 		idx
 	}
@@ -271,7 +274,7 @@ impl Map {
 		self.scalar_pool_delete_strings(start, start + ss.len());
 
 		for (i, s) in ss.iter().enumerate() {
-			let os = self.scalar_to_out_scalar(s);
+			let os = self.scalar_to_mapscalar(s);
 			self.scalar_pool[start + i] = os;
 		}
 	}
@@ -333,7 +336,7 @@ impl Map {
 		}
 	}
 
-	/// Returns a [`Map`] [`MapValue`] and its [`Metadata`], by key.
+	/// Returns a [`Map`]s [`MapValue`] and its [`Metadata`], by key.
 	#[inline]
 	pub fn get(&self, key: &str) -> Option<(MapValue<'_>, Metadata)> {
 		match self.idx_by_key(key) {
@@ -360,9 +363,17 @@ impl Map {
 			panic!("invalid log attribute key {{\"{key}\" -> {val:?}}}");
 		}
 
-		let mut meta = Metadata::from_key(key);
-		if meta.get(MetadataField::Restricted) {
-			panic!("cannot use restricted log attribute key {{\"{key}\" -> {val:?}}}");
+		let mut meta: Metadata;
+		let mut overwrite_idx: Option<usize> = None;
+		if let Some(idx) = self.idx_by_key(key) {
+			// don't recompute key Metadata on overwrites
+			meta = self.meta_by_idx(idx);
+			overwrite_idx = Some(idx);
+		} else {
+			meta = Metadata::from_key(key);
+			if meta.get(MetadataField::Restricted) {
+				panic!("cannot use restricted log attribute key {{\"{key}\" -> {val:?}}}");
+			}
 		}
 		meta.set(MetadataField::Ephemeral, ephemeral);
 
@@ -391,15 +402,15 @@ impl Map {
 			panic!("no scalars for attribute key {{\"{key}\" -> {val:?}}}");
 		}
 
-		if let Some(i) = self.idx_by_key(key) {
+		if let Some(idx) = overwrite_idx {
 			// overwrite existing key
-			self.set_meta_by_idx(i, meta);
-			self.scalar_pool_replace(i, ss_1, ss_2);
+			self.set_meta_by_idx(idx, meta);
+			self.scalar_pool_replace(idx, ss_1, ss_2);
 			return;
 		}
 
 		// insert new key
-		let (key_start, key_end, _) = self.string_pool_add(key);
+		let (key_start, key_end) = self.string_pool_add(key);
 		match meta.get(MetadataField::Priority) {
 			true => {
 				// priority keys are inserted first
@@ -407,7 +418,7 @@ impl Map {
 				self.key_idxs.insert(0, (key_start, key_end, meta));
 			}
 			false => {
-				// insert new key last
+				// non-priority keys are inserted last
 				self.scalar_pool_add(false, ss_1, ss_2);
 				self.key_idxs.push((key_start, key_end, meta));
 			}
@@ -439,14 +450,9 @@ impl Map {
 	}
 }
 
-impl<'i> StringIndexContainer<'i> for Map {
-	fn str_by_idx(&'i self, idx: usize) -> &'i str {
-		if idx >= self.string_idxs.len() {
-			panic!("invalid pooled string #{idx} for Map");
-		}
-
-		let (start, end) = self.string_idxs[idx];
-		&self.string_pool[start..end]
+impl<'i> StringPoolContainer<'i> for Map {
+	fn str_pool(&'i self) -> &'i str {
+		self.string_pool.as_str()
 	}
 }
 
@@ -823,7 +829,10 @@ mod map_test {
 				// TODO: fix me to support From<>.
 				("key_b", MapValue::List(&[MapScalar::Int(456), MapScalar::Bool(true)])),
 				("key_c", MapValue::List(&[MapScalar::Int(789), MapScalar::Bool(false)])),
-				("key_d", MapValue::Map(&[MapScalar::StringIndex(5), MapScalar::StringIndex(6)], &[MapScalar::Int(1), MapScalar::Int(2)])),
+				(
+					"key_d",
+					MapValue::Map(&[MapScalar::StringIndex(25, 28), MapScalar::StringIndex(28, 31)], &[MapScalar::Int(1), MapScalar::Int(2)])
+				),
 			]
 		);
 	}
@@ -872,7 +881,7 @@ mod map_test {
 				("key_a", MapValue::Scalar(MapScalar::Int(123)), 0),
 				("key_b", MapValue::List(&[MapScalar::Int(456), MapScalar::Bool(true)]), 0),
 				("key_c", MapValue::List(&[MapScalar::Int(789), MapScalar::Bool(false)]), 0),
-				("key_d", MapValue::List(&[MapScalar::StringIndex(5), MapScalar::StringIndex(6)]), 0),
+				("key_d", MapValue::List(&[MapScalar::StringIndex(25, 28), MapScalar::StringIndex(28, 31)]), 0),
 			],
 		);
 	}

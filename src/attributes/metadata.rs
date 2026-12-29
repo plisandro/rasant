@@ -17,7 +17,7 @@ pub enum MetadataField {
 }
 
 /// Attribute metadata implementation.
-/// Necessary as Rust won't allow implementation on primitive type aliases.
+/// Necessary as Rust won't allow trait implementations on primitive type aliases.
 pub trait MetadataImpl {
 	/// Resolves base [`Metadata`] for a given attribute key, as [`&str`].
 	fn from_key(key: &str) -> Self;

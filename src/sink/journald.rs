@@ -20,7 +20,7 @@
 
 use std::os::unix::net::UnixDatagram;
 
-use crate::attributes::container::StringIndexContainer;
+use crate::attributes::container::StringPoolContainer;
 use crate::attributes::map::{MapScalar, MapValue};
 use crate::constant::{DEFAULT_JOURNALD_SOCKET, NETWORK_TIMEOUT, PROCESS_ID};
 use crate::log_update::LogUpdate;
@@ -103,12 +103,12 @@ impl Journald {
 
 	/// Serializes a [`MapScalar`] as text into the write buffer.
 	#[inline]
-	fn write_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
+	fn write_scalar<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
 			MapScalar::None => out.str("<none>"),
 			MapScalar::Bool(b) => out.bool(b),
-			MapScalar::StringIndex(idx) => out.str_escaped_quoted(container.str_by_idx(*idx), &Encoding::Utf8Escaped),
+			MapScalar::StringIndex(start, end) => out.str_escaped_quoted(container.str_by_idx_refs(start, end), &Encoding::Utf8Escaped),
 			MapScalar::StringStatic(s) => out.str_escaped_quoted(s, &Encoding::Utf8Escaped),
 			MapScalar::Int(i) => out.dec_i64(i),
 			MapScalar::LongInt(i) => out.hex_i128(i),
@@ -122,7 +122,7 @@ impl Journald {
 
 	/// Serializes a [`MapScalar`] as value for a key/value journald entry, into the write buffer.
 	#[inline]
-	fn write_kv_scalar<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
+	fn write_kv_scalar<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, s: &MapScalar) {
 		let out = &mut self.buf;
 		match s {
 			MapScalar::None => out.u8(b'='),
@@ -130,7 +130,7 @@ impl Journald {
 				out.u8(b'=');
 				out.bool(b);
 			}
-			MapScalar::StringIndex(idx) => out.str_escaped(container.str_by_idx(*idx), &Encoding::Utf8JournalDataValue),
+			MapScalar::StringIndex(start, end) => out.str_escaped(container.str_by_idx_refs(start, end), &Encoding::Utf8JournalDataValue),
 			MapScalar::StringStatic(s) => out.str_escaped(s, &Encoding::Utf8JournalDataValue),
 			MapScalar::Int(i) => {
 				out.u8(b'=');
@@ -165,7 +165,7 @@ impl Journald {
 
 	/// Serializes a [`MapValue`] as text into the write buffer.
 	#[inline]
-	fn write_value<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
+	fn write_value<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, val: &MapValue) {
 		match val {
 			MapValue::Scalar(s) => self.write_scalar(container, s),
 			MapValue::List(ss) => {
@@ -195,7 +195,7 @@ impl Journald {
 
 	/// Serializes a [`&str`]/[`MapValue`] pair as a key/value journald entry, into the write buffer.
 	#[inline]
-	fn write_kv<'f, C: StringIndexContainer<'f>>(&mut self, container: &'f C, key: &str, val: &MapValue) {
+	fn write_kv<'f, C: StringPoolContainer<'f>>(&mut self, container: &'f C, key: &str, val: &MapValue) {
 		match val {
 			MapValue::Scalar(s) => {
 				self.buf.str_escaped(key, &Encoding::Utf8Uppercase);
