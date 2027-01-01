@@ -213,7 +213,7 @@ pub fn write<W: Writer>(out: &mut W, time_format: &Format, time_key: &str, updat
 	write_timestamp(out, update.when(), time_format);
 
 	// message
-	write_string(out, ATTRIBUTE_KEY_MESSAGE);
+	write_string(out, ATTRIBUTE_KEY_MESSAGE.0);
 	write_string(out, update.message());
 
 	// attributes
@@ -286,10 +286,7 @@ mod tests {
 			(MapScalar::LongInt(-0x234567890abcdef), [0x3b, 0x02, 0x34, 0x56, 0x78, 0x90, 0xab, 0xcd, 0xee].as_slice()),
 			// strings
 			(MapScalar::StringIndex(str_a_start, str_a_end), [0x60].as_slice()),
-			(
-				MapScalar::StringIndex(str_b_start, str_b_end),
-				[0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice(),
-			),
+			(MapScalar::StringIndex(str_b_start, str_b_end), [0x69, 0x61, 0x62, 0x63, 0x64, 0x20, 0x31, 0x32, 0x33, 0x34].as_slice()),
 			(
 				MapScalar::StringIndex(str_c_start, str_c_end),
 				[0x6E, 0x71, 0x75, 0x69, 0x7A, 0xC3, 0xA1, 0x73, 0x0A, 0x22, 0x6C, 0x61, 0x6C, 0x61, 0x22].as_slice(),
@@ -351,10 +348,7 @@ mod tests {
 
 		for tc in [
 			(MapValue::Scalar(MapScalar::None), [0xf6].as_slice()),
-			(
-				MapValue::Scalar(MapScalar::StringIndex(str_a_start, str_a_end)),
-				[0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice(),
-			),
+			(MapValue::Scalar(MapScalar::StringIndex(str_a_start, str_a_end)), [0x66, 0x6c, 0x61, 0x6c, 0x61, 0x6c, 0x61].as_slice()),
 			(MapValue::Scalar(MapScalar::Int(-1234)), [0x39, 0x04, 0xd1].as_slice()),
 			(MapValue::Scalar(MapScalar::Bool(true)), [0xf5].as_slice()),
 			(MapValue::Scalar(MapScalar::Usize(89801234567890123)), [0x1b, 0x01, 0x3f, 0x09, 0xbf, 0x3e, 0xcf, 0x84, 0xcb].as_slice()),

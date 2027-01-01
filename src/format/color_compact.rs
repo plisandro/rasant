@@ -6,8 +6,8 @@
 use ntime::Format;
 
 use crate::attributes::container::StringPoolContainer;
+use crate::attributes::key::{Metadata, MetadataField};
 use crate::attributes::map::MapValue;
-use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::console::Color;
 use crate::constant::DEFAULT_LOG_DELIMITER_STRING;
 use crate::format::compact;
@@ -42,9 +42,9 @@ pub fn message_color(update: &LogUpdate) -> Color {
 
 /// Computes the key color escape string given an attribute's [`Metadata`].
 #[inline]
-pub fn key_color(meta: Metadata) -> Color {
+pub fn key_color(meta: &Metadata) -> Color {
 	// non-ephemeral key names are highlighted
-	if meta.get(MetadataField::Ephemeral) {
+	if meta.get_field(MetadataField::Ephemeral) {
 		return Color::Cyan;
 	}
 	Color::BrightCyan
@@ -52,8 +52,8 @@ pub fn key_color(meta: Metadata) -> Color {
 
 /// Computes the value color escape string given an attribute's [`Metadata`].
 #[inline]
-pub fn val_color(meta: Metadata) -> Color {
-	if meta.get(MetadataField::Error) {
+pub fn val_color(meta: &Metadata) -> Color {
+	if meta.get_field(MetadataField::Error) {
 		return Color::BrightRed;
 	}
 	Color::White

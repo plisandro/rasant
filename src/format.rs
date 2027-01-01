@@ -159,8 +159,8 @@ impl Formatter {
 		Self {
 			format: conf.format,
 			time_key: match &conf.time_format.is_integer() {
-				true => String::from(ATTRIBUTE_KEY_TIMESTAMP),
-				false => String::from(ATTRIBUTE_KEY_TIME),
+				true => String::from(ATTRIBUTE_KEY_TIMESTAMP.0),
+				false => String::from(ATTRIBUTE_KEY_TIME.0),
 			},
 			time_format: conf.time_format,
 			delimiter: conf.delimiter,

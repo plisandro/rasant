@@ -6,8 +6,8 @@
 use ntime::Timestamp;
 
 use crate::attributes::container::StringPoolContainer;
+use crate::attributes::key;
 use crate::attributes::map::{Map, MapFullIter, MapIter, MapKeyIter, MapValue};
-use crate::attributes::metadata::Metadata;
 use crate::level;
 
 /// [`Logger`][crate::logger::Logger] depth - i.e. how many parent instances it has.
@@ -104,10 +104,9 @@ impl<'i> LogUpdate<'i> {
 		self.attrs.has(key)
 	}
 
-	// TODO: fix me!
-	/// Returns an attribute [`MapValue`] and [`Metadata`] by key from the [`LogUpdate`].
+	/// Returns an attribute [`MapValue`] and [`key::Metadata`] by key from the [`LogUpdate`].
 	#[inline]
-	pub fn attribute_get(&'i self, key: &'i str) -> Option<(MapValue<'i>, Metadata)> {
+	pub fn attribute_get(&'i self, key: &'i str) -> Option<(MapValue<'i>, &'i key::Metadata)> {
 		self.attrs.get(key)
 	}
 
@@ -123,7 +122,7 @@ impl<'i> LogUpdate<'i> {
 		self.attrs.iter_key()
 	}
 
-	/// Returns an {attribute key, [`MapValue`], [`Metadata`]} iterator for all attributes in the [`LogUpdate`].
+	/// Returns an {attribute key, [`MapValue`], [`key::Metadata`]} iterator for all attributes in the [`LogUpdate`].
 	#[inline]
 	pub fn attribute_full_iter(&'i self) -> MapFullIter<'i> {
 		self.attrs.iter_full()

@@ -1,6 +1,6 @@
 pub mod container;
+pub mod key;
 pub mod map;
-pub mod metadata;
 mod scalar;
 mod value;
 

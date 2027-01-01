@@ -12,8 +12,8 @@
 use ntime::Format;
 
 use crate::attributes::container::StringPoolContainer;
+use crate::attributes::key::MetadataField;
 use crate::attributes::map::MapValue;
-use crate::attributes::metadata::{MetadataField, MetadataImpl};
 use crate::constant::{
 	DEFAULT_LOG_DELIMITER_STRING, FORMAT_FULL_DEPTH_ELLIPSIS, FORMAT_FULL_DEPTH_ELLIPSIS_LENGTH, FORMAT_FULL_DEPTH_SEPARATOR, FORMAT_FULL_DEPTH_SEPARATOR_LENGTH, FORMAT_FULL_MAX_DEPTH,
 	LEVEL_LONG_NAME_MAX_LENGTH,
@@ -82,7 +82,7 @@ pub fn write<W: Writer>(out: &mut W, delimiter: &Vec<u8>, time_format: &Format, 
 	// output fixed attributes on the first line, if any...
 	let mut wrote: bool = false;
 	for (key, val, meta) in update.attribute_full_iter() {
-		if !meta.get(MetadataField::Ephemeral) {
+		if !meta.get_field(MetadataField::Ephemeral) {
 			out.space();
 			out.str(key);
 			out.u8(b'=');
@@ -98,7 +98,7 @@ pub fn write<W: Writer>(out: &mut W, delimiter: &Vec<u8>, time_format: &Format, 
 	// ...ephemeral attributes on a second line, if any...
 	wrote = false;
 	for (key, val, meta) in update.attribute_full_iter() {
-		if meta.get(MetadataField::Ephemeral) {
+		if meta.get_field(MetadataField::Ephemeral) {
 			out.space();
 			out.str(key);
 			out.u8(b'=');

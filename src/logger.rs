@@ -582,13 +582,13 @@ impl<'i> Logger {
 	/// Logs a [`Level::Error`] message for a given [`Error`], with no additional attributes.
 	#[inline]
 	pub fn error<T: Error>(&self, error: T, msg: &'i str) -> &Self {
-		self.log_expanded(Level::Error, msg, EMPTY_ARGS, [(ATTRIBUTE_KEY_ERROR, Value::from(error.to_string()))], panic::Location::caller())
+		self.log_expanded(Level::Error, msg, EMPTY_ARGS, [(ATTRIBUTE_KEY_ERROR.0, Value::from(error.to_string()))], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Error`] message for a given [`Error`], with additional attribute [`Value`]s.
 	#[inline]
 	pub fn error_with<T: Error, K: AsRef<str>>(&self, error: T, msg: &'i str, attrs: impl AsRef<[(K, Value<'i>)]>) -> &Self {
-		self.log_expanded(Level::Error, msg, attrs, [(ATTRIBUTE_KEY_ERROR, Value::from(error.to_string()))], panic::Location::caller())
+		self.log_expanded(Level::Error, msg, attrs, [(ATTRIBUTE_KEY_ERROR.0, Value::from(error.to_string()))], panic::Location::caller())
 	}
 
 	/// Logs a [`Level::Fatal`] message, with no additional attributes.

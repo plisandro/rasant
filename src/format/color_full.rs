@@ -12,8 +12,8 @@
 use ntime::Format;
 
 use crate::attributes::container::StringPoolContainer;
+use crate::attributes::key::{Metadata, MetadataField};
 use crate::attributes::map::MapValue;
-use crate::attributes::metadata::{Metadata, MetadataField, MetadataImpl};
 use crate::console::Color;
 use crate::constant::{
 	DEFAULT_LOG_DELIMITER_STRING, FORMAT_FULL_DEPTH_ELLIPSIS, FORMAT_FULL_DEPTH_ELLIPSIS_LENGTH, FORMAT_FULL_DEPTH_SEPARATOR, FORMAT_FULL_DEPTH_SEPARATOR_LENGTH, FORMAT_FULL_MAX_DEPTH,
@@ -40,7 +40,7 @@ fn write_value<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container
 }
 
 /// Serializes a key:[`MapValue`] attribute for [`OutputFormat::ColorFull`] into a [`Writer`].
-fn write_attribute<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, key: &str, val: &MapValue, meta: Metadata) {
+fn write_attribute<'f, W: Writer, C: StringPoolContainer<'f>>(out: &mut W, container: &'f C, key: &str, val: &MapValue, meta: &Metadata) {
 	out.space();
 	out.str(color_compact::key_color(meta).to_escape_str());
 	out.str(key);
@@ -96,7 +96,7 @@ pub fn write<W: Writer>(out: &mut W, delimiter: &Vec<u8>, time_format: &Format, 
 	// output fixed attributes on the first line, if any...
 	let mut wrote: bool = false;
 	for (key, val, meta) in update.attribute_full_iter() {
-		if !meta.get(MetadataField::Ephemeral) {
+		if !meta.get_field(MetadataField::Ephemeral) {
 			write_attribute(out, update, key, &val, meta);
 			wrote = true
 		}
@@ -109,7 +109,7 @@ pub fn write<W: Writer>(out: &mut W, delimiter: &Vec<u8>, time_format: &Format, 
 	// ...ephemeral attributes on a second line, if any...
 	wrote = false;
 	for (key, val, meta) in update.attribute_full_iter() {
-		if meta.get(MetadataField::Ephemeral) {
+		if meta.get_field(MetadataField::Ephemeral) {
 			write_attribute(out, update, key, &val, meta);
 			wrote = true;
 		}

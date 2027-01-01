@@ -2,8 +2,8 @@ use std::io::Write;
 use std::sync::Mutex;
 
 use rasant as r;
+use rasant::KeyMetadataField;
 use rasant::sink::{Sink, SinkResult};
-use rasant::{AttributeMetadataField, AttributeMetadataImpl};
 use rasant::{Level, LogUpdate};
 
 static SINK_OUTPUT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -23,7 +23,7 @@ impl Sink for DummySink {
 			write!(
 				out,
 				" <{key}{eph} -> {value}>",
-				eph = if meta.get(AttributeMetadataField::Ephemeral) { " (ephemeral)" } else { "" },
+				eph = if meta.get_field(KeyMetadataField::Ephemeral) { " (ephemeral)" } else { "" },
 				value = update.value_as_string(&value)
 			)?;
 		}

@@ -93,7 +93,7 @@ pub fn write<W: Writer>(out: &mut W, time_format: &Format, time_key: &str, updat
 	}
 	out.str(update.level().as_str());
 	out.str("\",\"");
-	out.str(ATTRIBUTE_KEY_MESSAGE);
+	out.str(ATTRIBUTE_KEY_MESSAGE.0);
 	out.str("\":");
 	out.str_escaped_quoted(update.message(), &Encoding::Rfc8259);
 
